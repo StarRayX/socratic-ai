@@ -21,6 +21,7 @@ function publicSession(s, settings) {
     topic: s.topic,
     transcript: s.transcript,
     readyForQuiz: s.readyForQuiz || studentTurns >= settings.minExchanges,
+    minExchanges: settings.minExchanges,
     understanding: s.understanding || 0,
     quiz: pending ? publicQuiz(pending.questions) : null,
     mastered: s.mastered,

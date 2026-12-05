@@ -1,11 +1,29 @@
 # UI references & design decisions
 
-The proposal asks for a centered pop-up with a window bar (three dots + centered title), gray left-aligned
-tutor bubbles, blue right-aligned student bubbles, a bottom composer with mic/attachment placeholders, and a
-dimmed + blurred backdrop. The visual language follows the "clean, minimal canvas with a familiar chat bubble"
-pattern common to current AI products.
+## Primary reference
 
-## Where we looked
+The overlay is styled after **Golo's** light-theme AI chat work on Dribbble, chosen by the team:
+
+- [AI Chat Interface in Light Theme (2024)](https://dribbble.com/shots/24101037-AI-Chat-Interface-in-Light-Theme)
+- [AI Chat Interface in Light Theme (2025)](https://dribbble.com/shots/26887635-AI-Chat-Interface-in-Light-Theme)
+- [AI Chat Inputs UI](https://dribbble.com/shots/26907920-AI-Chat-Inputs-UI)
+
+What we took from it (colours sampled from the shots):
+
+| Element | Golo | SocraticAI |
+|---|---|---|
+| Palette | Neutral grays (`#F6F6F6`, `#909090`, `#E7E7E7`), black text, one indigo accent `#4C49FA` | Same tokens in `content/overlay.css` and `ui/base.css` |
+| Window | White, ~28px radius, hairline ring + soft long shadow, no title-bar fill | Same; keeps the spec's three window dots + centred title |
+| Status lines | Gray icon + gray text ("Thought ›", "Generating…" with shimmer) | "Topic · mitochondria", shimmering "Thinking about your answer…", inline errors |
+| Tag chips | Violet text on `#F5F1FF` | "Held back from Gemini" tag over the intercepted prompt |
+| Composer | Rounded card, text on top, tool row below: `+`, pill chips, round mic, filled round send | Same; the quiz unlock lives in the tool row as a chip |
+| Lists | Plain rows, gray pill on hover, keycap labels | Quiz choices with A–D keycaps |
+| Disclaimer | Small centred gray line under the composer | "SocraticAI won't give you the answer — it helps you find it." |
+
+Deviation required by the proposal: tutor messages are **gray left bubbles** and student messages **blue right bubbles**.
+To stay in Golo's restrained style, the student bubble is a soft blue tint (`#EEF0FF`) rather than a solid fill.
+
+## Other references considered
 
 - [Mobbin — Web AI Chat UI](https://mobbin.com/explore/web/screens/ai-chat-ui): real product screens (ChatGPT, Claude, Gemini, Perplexity) for composer anatomy and message layout.
 - [Eleken — chatbot UI examples (updated 2026)](https://www.eleken.co/blog-posts/chatbot-ui-examples): roundup of chatbot patterns, onboarding nudges, and quick-reply affordances.
@@ -13,7 +31,7 @@ pattern common to current AI products.
 - Dribbble collections for component detail, e.g. [Chat AI](https://dribbble.com/effectivestudio/collections/7412494-Chat-AI), [AI chatbot interface](https://dribbble.com/umangparikh01/collections/7883622-Ai-chatbot-interface), [Copilot](https://dribbble.com/moritzkathe/collections/7446332-Copilot).
 - macOS window chrome (traffic-light dots) — requested by the proposal mockup.
 
-## Patterns we adopted
+## Earlier pattern notes
 
 | Pattern | Where it comes from | How SocraticAI uses it |
 |---|---|---|

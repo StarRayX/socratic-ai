@@ -11,11 +11,11 @@ body { width: 340px; padding: 16px; }
 .status a { color: inherit; font-weight: 600; }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-.stats > div { padding: 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); text-align: center; }
+.stats > div { padding: 10px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); text-align: center; }
 .stats b { display: block; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stats span { font-size: 11px; color: var(--text-2); }
 
-.card { padding: 12px; border-radius: 12px; border: 1px solid var(--border); }
+.card { padding: 14px; border-radius: 18px; border: 1px solid var(--border); }
 .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .card h2 { font-size: 13px; font-weight: 700; }
 #export-actions { display: grid; gap: 8px; }

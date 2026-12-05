@@ -141,7 +141,12 @@
     send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>',
     mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>',
     clip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>',
-    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6v12M15 6v12"/></svg>',
+    book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>',
+    spinner: '<svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="1.5 3.6"><circle cx="12" cy="12" r="9"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
   };
 
   const overlay = {
@@ -242,17 +247,6 @@
   }
 
   // ---------------------------------------------------------------- rendering
-  function stepper() {
-    const order = ['chat', 'quiz', 'success'];
-    const cur = overlay.view === 'result' ? 'quiz' : overlay.view;
-    const idx = order.indexOf(cur);
-    const labels = ['Think it through', 'Check understanding', 'Done'];
-    return `<div class="steps" aria-label="Progress">${labels.map((l, i) => {
-      const cls = i < idx || cur === 'success' ? 'done' : i === idx ? 'active' : '';
-      return `${i ? '<span class="step-sep"></span>' : ''}<span class="step ${cls}"><i>${i < idx || cur === 'success' ? '✓' : i + 1}</i>${l}</span>`;
-    }).join('')}</div>`;
-  }
-
   function render() {
     const s = overlay.session;
     if (!overlay.root || !s) return;
@@ -269,25 +263,26 @@
         <section class="window">
           <header class="titlebar">
             <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
-            <span class="demo-tag" title="Scripted demo mode — no AI calls" hidden>Demo</span>
             <div class="title"><b>SocraticAI</b><span class="tagline"> - Think Deeper, Learn Forever</span></div>
-            <button class="icon-btn admin-btn" data-act="admin" title="Researcher unlock" aria-label="Researcher unlock">${ICONS.lock}</button>
+            <div class="title-actions">
+              <span class="pill demo-tag" title="Scripted demo mode — no AI calls" hidden>Demo</span>
+              <button class="circle-btn" data-act="admin" title="Researcher unlock" aria-label="Researcher unlock">${ICONS.lock}</button>
+            </div>
           </header>
-          <div class="contextbar"></div>
           <div class="body" tabindex="-1"></div>
           <div class="footer-slot"></div>
         </section>`;
     }
     r.querySelector('.demo-tag').hidden = !s.demo;
-    r.querySelector('.contextbar').innerHTML = `${stepper()}<span class="topic" title="Topic">${esc(s.topic)}</span>`;
     const viewChanged = overlay.lastView !== overlay.view;
-    r.querySelector('.body').innerHTML = renderBody(s);
-    if (viewChanged) r.querySelectorAll('.q, .success-screen').forEach(el => el.classList.add('anim'));
+    r.querySelector('.body').innerHTML = `<div class="thread">${renderBody(s)}</div>`;
+    if (viewChanged) r.querySelectorAll('.quiz, .success-screen').forEach(el => el.classList.add('anim'));
     overlay.lastView = overlay.view;
-    r.querySelector('.footer-slot').innerHTML = overlay.view === 'chat' ? renderFooter(s) : '';
+    r.querySelector('.footer-slot').innerHTML = renderFooter(s);
 
     const body = r.querySelector('.body');
     if (overlay.view === 'chat' && atBottom) body.scrollTop = body.scrollHeight;
+    if (viewChanged && overlay.view !== 'chat') body.scrollTop = 0;
 
     const ta = r.querySelector('textarea');
     if (ta) {
@@ -297,46 +292,57 @@
     }
   }
 
+  // Gray status line in the thread ("Thought ›" style).
+  const status = (icon, html, cls = '') => `<div class="status ${cls}">${icon}<span>${html}</span></div>`;
+
   function renderBody(s) {
-    if (overlay.view === 'success') return renderSuccess();
+    if (overlay.view === 'success') return renderSuccess(s);
     if (overlay.view === 'quiz' || overlay.view === 'result') return renderQuiz(s);
 
-    let html = `<div class="original"><span class="label">You asked ${esc(site.name)}</span><q>${esc(s.initialPrompt)}</q></div>`;
-    if (!s.transcript.length && !overlay.busy && !overlay.error) {
-      html += `<div class="notice info">Let's work this out together instead of jumping to the answer.</div>`;
-    }
+    // The intercepted prompt is the student's first message.
+    let html = `<div class="msg student first">
+        <span class="tag">${ICONS.pause}Held back from ${esc(site.name)}</span>
+        <div class="bubble">${esc(s.initialPrompt)}</div>
+      </div>`;
+    if (s.topic) html += status(ICONS.book, `Topic <span class="chip">${esc(s.topic)}</span>`);
     s.transcript.forEach((m, i) => {
       const anim = i >= (overlay.shownMsgs || 0) ? ' anim' : '';
       html += m.role === 'tutor'
-        ? `<div class="msg tutor${anim}"><div class="avatar" aria-hidden="true">S</div><div class="bubble">${fmt(m.text)}</div></div>`
+        ? `<div class="msg tutor${anim}"><div class="bubble">${fmt(m.text)}</div></div>`
         : `<div class="msg student${anim}"><div class="bubble">${esc(m.text)}</div></div>`;
     });
     overlay.shownMsgs = s.transcript.length;
     if (overlay.busy) {
-      html += `<div class="msg tutor typing" aria-live="polite"><div class="avatar" aria-hidden="true">S</div><div class="bubble"><span></span><span></span><span></span><span class="sr-only">SocraticAI is thinking</span></div></div>`;
+      html += status(ICONS.spinner, `<span class="shimmer">${s.transcript.length ? 'Thinking about your answer…' : 'Reading your question…'}</span>`, 'thinking');
     }
     if (overlay.error) {
-      html += `<div class="notice error" role="alert"><span>${esc(overlay.error.message)}</span>${overlay.error.retry ? '<button class="btn small" data-act="retry">Try again</button>' : ''}</div>`;
+      html += status(ICONS.alert, `${esc(overlay.error.message)}${overlay.error.retry ? ' <button class="link" data-act="retry">Try again</button>' : ''}`, 'error');
     }
     return html;
   }
 
   function renderFooter(s) {
+    if (overlay.view === 'success') return '';
+    if (overlay.view === 'quiz' || overlay.view === 'result') return renderQuizFooter(s);
+
     const studentTurns = s.transcript.filter(m => m.role === 'student').length;
-    const pct = s.readyForQuiz ? 100 : Math.max(s.understanding || 0, Math.min(90, studentTurns * 30));
-    const cta = s.readyForQuiz
-      ? `<span>Nice thinking! Show what you've learned.</span><button class="btn primary small" data-act="quiz" ${overlay.busy ? 'disabled' : ''}>I'm ready for the quiz</button>`
-      : `<span>Keep going — answer a few questions to unlock the quiz</span><div class="progress" aria-hidden="true"><div style="width:${pct}%"></div></div>`;
+    const left = Math.max(0, (s.minExchanges || 3) - studentTurns);
+    const quizChip = s.readyForQuiz
+      ? `<button class="chip-btn ready" data-act="quiz" ${overlay.busy ? 'disabled' : ''}>${ICONS.check}I'm ready for the quiz</button>`
+      : `<span class="chip-btn locked" title="Keep answering to unlock the quiz">${ICONS.lock}Quiz unlocks after ${left || 1} more ${left === 1 ? 'answer' : 'answers'}</span>`;
     return `
       <footer class="footer">
-        <div class="quiz-cta">${cta}</div>
         <div class="composer">
-          <button class="icon-btn" disabled title="Attachments (coming soon)" aria-label="Attach file (coming soon)">${ICONS.clip}</button>
-          <textarea rows="1" placeholder="Type your thinking…" aria-label="Your answer" maxlength="2000"></textarea>
-          <button class="icon-btn" disabled title="Voice input (coming soon)" aria-label="Voice input (coming soon)">${ICONS.mic}</button>
-          <button class="send" data-act="send" aria-label="Send" disabled>${ICONS.send}</button>
+          <textarea rows="1" placeholder="Explain your thinking…" aria-label="Your answer" maxlength="2000"></textarea>
+          <div class="toolbar">
+            <button class="tool" disabled title="Attachments (coming soon)" aria-label="Attach file (coming soon)">${ICONS.plus}</button>
+            ${quizChip}
+            <span class="spacer"></span>
+            <button class="circle-btn" disabled title="Voice input (coming soon)" aria-label="Voice input (coming soon)">${ICONS.mic}</button>
+            <button class="send" data-act="send" aria-label="Send" disabled>${ICONS.send}</button>
+          </div>
         </div>
-        <div class="hint">SocraticAI won't give you the answer — it helps you find it.</div>
+        <p class="hint">SocraticAI won't give you the answer — it helps you find it.</p>
       </footer>`;
   }
 
@@ -344,43 +350,59 @@
     const quiz = s.quiz || overlay.quizResult?.questions || [];
     const res = overlay.view === 'result' ? overlay.quizResult : null;
     if (overlay.busy && !quiz.length) {
-      return `<div class="quiz-head"><h2>Preparing your quiz…</h2><p>Writing questions about ${esc(s.topic || 'what you discussed')}.</p></div>
-        <div class="msg tutor typing"><div class="avatar">S</div><div class="bubble"><span></span><span></span><span></span></div></div>`;
+      return status(ICONS.spinner, `<span class="shimmer">Writing a quick check about ${esc(s.topic || 'what you discussed')}…</span>`, 'thinking');
     }
     if (overlay.error && !quiz.length) {
-      return `<div class="notice error" role="alert"><span>${esc(overlay.error.message)}</span><button class="btn small" data-act="retry">Try again</button></div>
-        <div class="quiz-actions"><button class="btn" data-act="back">Back to discussion</button></div>`;
+      return status(ICONS.alert, `${esc(overlay.error.message)} <button class="link" data-act="retry">Try again</button>`, 'error');
     }
     const keys = ['A', 'B', 'C', 'D'];
-    let html = `<div class="quiz-head"><h2>${res ? (res.passed ? 'All correct!' : `${res.correct} of ${res.total} correct`) : 'Quick check'}</h2>
-      <p>${res ? (res.passed ? 'You really understand this.' : "Almost — let's talk it through a bit more, then try again.") : `Answer ${quiz.length === 1 ? 'this question' : `all ${quiz.length} questions`} to finish.`}</p></div>`;
+    const head = res
+      ? (res.passed ? 'All correct' : `${res.correct} of ${res.total} correct`)
+      : 'Quick check';
+    const sub = res
+      ? (res.passed ? 'You really understand this.' : "Almost. Let's talk it through a little more, then try again.")
+      : `${quiz.length} ${quiz.length === 1 ? 'question' : 'questions'} · get ${quiz.length === 1 ? 'it' : 'them all'} right to continue`;
+    let html = `<div class="quiz"><div class="quiz-head"><h2>${head}</h2><p>${sub}</p></div>`;
     quiz.forEach((q, qi) => {
       const fb = res?.feedback[qi];
-      html += `<div class="q"><p class="q-title"><span class="q-num">${qi + 1}</span><span>${esc(q.question)}</span></p><div class="choices" role="radiogroup">`;
+      html += `<section class="q"><h3><span class="q-num">${qi + 1}</span>${esc(q.question)}</h3><div class="choices" role="radiogroup" aria-label="Question ${qi + 1}">`;
       q.choices.forEach((c, ci) => {
-        let cls = overlay.quizAnswers[qi] === ci ? 'selected' : '';
-        if (fb) cls = fb.correct && overlay.quizAnswers[qi] === ci ? 'correct' : overlay.quizAnswers[qi] === ci ? 'wrong' : '';
+        const picked = overlay.quizAnswers[qi] === ci;
         // When wrong, don't reveal the right answer — the student goes back to reasoning.
-        html += `<button class="choice ${cls}" role="radio" aria-checked="${overlay.quizAnswers[qi] === ci}" data-act="pick" data-q="${qi}" data-c="${ci}" ${res ? 'disabled' : ''}><span class="key">${keys[ci]}</span><span>${esc(c)}</span></button>`;
+        const cls = fb ? (picked ? (fb.correct ? 'correct' : 'wrong') : '') : (picked ? 'selected' : '');
+        html += `<button class="choice ${cls}" role="radio" aria-checked="${picked}" data-act="pick" data-q="${qi}" data-c="${ci}" ${res ? 'disabled' : ''}><kbd class="key">${keys[ci]}</kbd><span>${esc(c)}</span></button>`;
       });
-      html += `</div>${fb && fb.correct && fb.explanation ? `<p class="explain">${esc(fb.explanation)}</p>` : ''}</div>`;
+      html += `</div>${fb && fb.correct && fb.explanation ? `<p class="explain">${ICONS.check}${esc(fb.explanation)}</p>` : ''}</section>`;
     });
-    if (overlay.error) html += `<div class="notice error" role="alert"><span>${esc(overlay.error.message)}</span></div>`;
-    const allAnswered = quiz.length && quiz.every((_, i) => Number.isInteger(overlay.quizAnswers[i]));
-    html += `<div class="quiz-actions">${res
-      ? (res.passed ? '' : '<button class="btn primary" data-act="back">Back to discussion</button>')
-      : `<button class="btn" data-act="back" ${overlay.busy ? 'disabled' : ''}>Not yet — keep discussing</button><button class="btn primary" data-act="submit" ${!allAnswered || overlay.busy ? 'disabled' : ''}>Submit answers</button>`}</div>`;
-    return html;
+    if (overlay.error) html += status(ICONS.alert, esc(overlay.error.message), 'error');
+    return html + '</div>';
   }
 
-  function renderSuccess() {
+  function renderQuizFooter(s) {
+    const quiz = s.quiz || overlay.quizResult?.questions || [];
+    const res = overlay.view === 'result' ? overlay.quizResult : null;
+    const answered = quiz.filter((_, i) => Number.isInteger(overlay.quizAnswers[i])).length;
+    let inner;
+    if (res && res.passed) inner = `<span class="muted">${ICONS.check} Unlocking…</span>`;
+    else if (res) inner = `<span class="muted">The right answers stay hidden so you can work them out.</span><button class="btn primary" data-act="back">Back to discussion</button>`;
+    else inner = `<button class="btn ghost" data-act="back" ${overlay.busy ? 'disabled' : ''}>Keep discussing</button>
+      <span class="spacer"></span>
+      ${quiz.length ? `<span class="muted">${answered}/${quiz.length} answered</span>` : ''}
+      <button class="btn primary" data-act="submit" ${!quiz.length || answered < quiz.length || overlay.busy ? 'disabled' : ''}>Submit</button>`;
+    return `<footer class="footer"><div class="actionbar">${inner}</div></footer>`;
+  }
+
+  function renderSuccess(s) {
     const res = overlay.quizResult;
     return `<div class="success-screen">
       <div class="badge">${ICONS.check}</div>
-      <h2>You figured it out!</h2>
-      ${res ? `<div class="score">Quiz score <b>${res.correct}/${res.total}</b></div>` : ''}
-      <p>Your original question is back in the ${esc(site.name)} chat box. Try asking it in a way that helps you learn — like "explain why" or "check my answer".</p>
-      <button class="btn success" data-act="exit">Continue to ${esc(site.name)}</button>
+      <h2>You figured it out</h2>
+      <p>Your question is back in the ${esc(site.name)} chat box. Try asking it in a way that helps you learn, like “explain why” or “check my answer”.</p>
+      <div class="meta">
+        ${s.topic ? `<span class="chip">${esc(s.topic)}</span>` : ''}
+        ${res ? `<span class="chip">Quiz ${res.correct}/${res.total}</span>` : ''}
+      </div>
+      <button class="btn primary" data-act="exit">Continue to ${esc(site.name)}</button>
     </div>`;
   }
 
