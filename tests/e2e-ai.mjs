@@ -25,6 +25,7 @@ const calls = [];
 let failClassifier = false;
 let rejectThinking = false;
 const CLASSIFY_DELAY = 1200; // realistic API latency
+let classifyDelay = CLASSIFY_DELAY;
 const kindOf = body => {
   const sys = body.systemInstruction?.parts?.[0]?.text || '';
   return sys.includes('You screen prompts') ? 'classify' : sys.includes('exit quizzes') ? 'quiz' : 'tutor';
@@ -40,7 +41,7 @@ function geminiReply(body) {
   if (kind === 'classify') {
     if (failClassifier) return { status: 500, json: { error: { message: 'boom' } } };
     if (rejectThinking && thinking) return { status: 400, json: { error: { message: 'thinking_level is not supported for this model.' } } };
-    const wants = /answer this|solve these|what could this be/i.test(text) && (images > 0 || !/what could this be/i.test(text));
+    const wants = /answer this|solve these|what could this be|what may this/i.test(text) && (images > 0 || !/what could this be|what may this/i.test(text));
     return { json: { biology: wants || /osmosis/i.test(text), seeksAnswer: wants, topic: wants ? 'parthenogenesis' : '', reason: wants ? 'Attached Biology quiz, wants the answer' : 'Wants to understand' } };
   }
   if (kind === 'quiz') {
@@ -53,11 +54,12 @@ const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'socratic-ai-e2e-'));
 const ctx = await chromium.launchPersistentContext(userDataDir, {
   headless: true, channel: 'chromium', viewport: { width: 1280, height: 860 },
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
+  permissions: ['clipboard-read', 'clipboard-write'],
 });
 await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
   const r = geminiReply(JSON.parse(route.request().postData() || '{}'));
   if (r.status) return route.fulfill({ status: r.status, contentType: 'application/json', body: JSON.stringify(r.json) });
-  await new Promise(res => setTimeout(res, kindOf(JSON.parse(route.request().postData() || '{}')) === 'classify' ? CLASSIFY_DELAY : 150));
+  await new Promise(res => setTimeout(res, kindOf(JSON.parse(route.request().postData() || '{}')) === 'classify' ? classifyDelay : 150));
   route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(r.json) }] } }] }) });
 });
 
@@ -150,6 +152,36 @@ try {
     await unlock();
   });
 
+  await step('real Ctrl+V of a 15 MB screenshot + "what may this one be then?", slow (5 s) check: caught', async () => {
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    const size = await page.evaluate(async () => {
+      const c = new OffscreenCanvas(2600, 2000);
+      const g = c.getContext('2d');
+      const img = g.createImageData(2600, 2000);
+      for (let i = 0; i < img.data.length; i++) img.data[i] = (Math.random() * 256) | 0; // noise: PNG can't compress it
+      g.putImageData(img, 0, 0);
+      g.fillStyle = '#fff'; g.fillRect(100, 100, 1800, 300);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return blob.size;
+    });
+    assert.ok(size > 10e6, `screenshot is ${(size / 1e6).toFixed(1)} MB`);
+    await page.click('#composer');
+    await page.keyboard.press('Control+V');
+    await page.waitForTimeout(500);
+    await page.locator('#composer').evaluate(el => { el.querySelectorAll('img').forEach(i => i.remove()); }); // keep the mock box text-only
+    classifyDelay = 5000;
+    const before = count('classify');
+    await typeAndEnter('what may this one be then?');
+    await sh('.window').waitFor({ timeout: 15000 });
+    classifyDelay = CLASSIFY_DELAY;
+    const cls = calls.filter(c => c.kind === 'classify').slice(before).pop();
+    assert.equal(cls.images, 1, 'pasted screenshot reached the AI check');
+    assert.equal(cls.imgs[0].mimeType, 'image/jpeg');
+    assert.ok(cls.imgs[0].data.length < 1.5e6, `upload is ${(cls.imgs[0].data.length / 1e6).toFixed(2)} MB of base64`);
+    await unlock();
+  });
+
   await step('borderline prompt the AI check allows is re-sent to the site', async () => {
     await page.locator('#composer').evaluate(el => { el.innerText = ''; });
     const before = count('classify');
@@ -214,6 +246,17 @@ try {
     await sh('.window').waitFor();
     assert.equal(count('classify'), before);
     await unlock();
+  });
+
+  await step('AI check fails with an image attached: caught (rules cannot see images)', async () => {
+    failClassifier = true;
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#attach')]);
+    await chooser.setFiles({ name: 'q.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+    await typeAndEnter('which one is it');
+    await sh('.window').waitFor({ timeout: 10000 });
+    await unlock();
+    failClassifier = false;
   });
 
   await step('AI check fails: falls back to on-device rules', async () => {

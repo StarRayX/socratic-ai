@@ -199,7 +199,7 @@ const handlers = {
     const settings = await getSettings();
     if (!settings.llmCheck || settings.demoMode || !settings.apiKey) return null;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000); // early checks run while typing; the send itself waits at most 3.5 s
+    const timer = setTimeout(() => ctrl.abort(), 10000); // early checks run while typing; a send waits at most 3.5 s (9 s with an image)
     const started = Date.now();
     try {
       const r = await classifyPrompt(settings, String(text || '').slice(0, 4000), (images || []).slice(0, 3), ctrl.signal);

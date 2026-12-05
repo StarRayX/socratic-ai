@@ -98,15 +98,22 @@
   let pendingFiles = [];
   let grace = null; // { text, until }: the prompt put back in the box when the overlay unlocked
   function markFile(list) {
-    const files = [...(list || [])];
+    const files = [...(list || [])].filter(Boolean);
     if (!files.length) return;
     fileAddedAt = Date.now();
-    for (const f of files) if (/^image\//.test(f.type) && f.size < 5e6 && pendingFiles.length < 3) pendingFiles.push(f);
+    // Up to 25 MB: full-screen PNG screenshots are often 5–10 MB; they are shrunk before upload.
+    for (const f of files) {
+      const dup = pendingFiles.some(p => p.size === f.size && p.type === f.type);
+      if (/^image\//.test(f.type) && f.size < 25e6 && pendingFiles.length < 3 && !dup) pendingFiles.push(f);
+    }
+    readImages(); // start shrinking now so the check doesn't wait for it later
   }
+  // Clipboard images can arrive in .files, .items or both (screenshot tools, "Copy image").
+  const clipboardFiles = cd => [...(cd?.files || []), ...[...(cd?.items || [])].filter(i => i.kind === 'file').map(i => i.getAsFile())];
   function clearFiles() { fileAddedAt = 0; pendingFiles = []; }
   document.addEventListener('change', e => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') markFile(e.target.files); }, true);
   document.addEventListener('drop', e => markFile(e.dataTransfer?.files), true);
-  document.addEventListener('paste', e => markFile(e.clipboardData?.files), true);
+  document.addEventListener('paste', e => markFile(clipboardFiles(e.clipboardData)), true);
   // Files chosen through the site's own (detached) upload input, reported by page-hook.js.
   window.addEventListener('message', e => {
     if (e.source !== window || e.data?.__socraticAI !== 'files') return;
@@ -268,20 +275,26 @@
     }, 700);
   }
   document.addEventListener('input', onComposerChange, true);
-  document.addEventListener('paste', e => { if (e.clipboardData?.files?.length) setTimeout(() => onComposerChange(e), 50); }, true);
+  document.addEventListener('paste', e => { if (clipboardFiles(e.clipboardData).length) setTimeout(() => onComposerChange(e), 50); }, true);
 
   async function aiCheck(text, r, composer) {
     checking = true;
     const pending = startCheck(text);
     // Only show the pill if the answer isn't already there.
     const pill = setTimeout(() => showNotice('SocraticAI is checking…', { sticky: true, quiet: true }), 150);
-    const verdict = await Promise.race([pending, new Promise(res => setTimeout(() => res(null), 3500))]);
+    // With an image the check is slower but matters most (the question is in the image), so it may
+    // take longer before falling back to the word rules, which can't see images.
+    const limit = pendingFiles.length ? 9000 : 3500;
+    const verdict = await Promise.race([pending, new Promise(res => setTimeout(() => res(null), limit))]);
     clearTimeout(pill);
     const waited = Date.now() - sendPressedAt;
     const images = await readImages(); // already encoded for the check (memoised)
     hideNotice();
     checking = false;
-    const intercept = verdict ? verdict.intercept : r.intercept;
+    // No verdict and an image attached: the word rules can't see the question in the image, so catch
+    // it unless the student clearly asks to learn.
+    const wantsToLearn = /\b(explain|why|how (does|do|is|are)|help me understand|teach me|learn)\b/i.test(text);
+    const intercept = verdict ? verdict.intercept : (r.intercept || (r.hasAttachment && !wantsToLearn));
     log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms, waited ${waited} ms after send): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}` : 'on-device rules'} · ${describe(r)}`);
     record(intercept ? 'intercepted' : 'allowed', verdict ? 'AI check' : 'rules (AI check unavailable)', r,
       verdict ? { reason: verdict.reason, aiMs: verdict.ms, waitedMs: waited, images: images.length } : { waitedMs: waited });

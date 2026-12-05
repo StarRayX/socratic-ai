@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SocraticAI — Think Deeper, Learn Forever",
   "short_name": "SocraticAI",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Turns 'just give me the answer' Biology prompts into a guided Socratic dialogue with an exit quiz. Research prototype — logs stay on this device.",
   "minimum_chrome_version": "116",
   "icons": {
