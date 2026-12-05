@@ -32,6 +32,7 @@ function fill(s) {
   $('site-chatgpt').checked = s.sites.chatgpt;
   $('site-claude').checked = s.sites.claude;
   $('biologyOnly').checked = s.biologyOnly;
+  $('llmCheck').checked = s.llmCheck;
   $('sensitivity').value = s.sensitivity;
   if (document.activeElement !== $('apiKey')) $('apiKey').value = s.apiKey;
   if (document.activeElement !== $('model')) $('model').value = s.model;
@@ -64,6 +65,7 @@ function wire() {
   bool('enabled', 'enabled');
   bool('biologyOnly', 'biologyOnly');
   bool('demoMode', 'demoMode');
+  bool('llmCheck', 'llmCheck');
   for (const k of ['gemini', 'chatgpt', 'claude']) {
     $('site-' + k).addEventListener('change', () => save({
       sites: { gemini: $('site-gemini').checked, chatgpt: $('site-chatgpt').checked, claude: $('site-claude').checked },

@@ -62,5 +62,9 @@ export function setActiveSessionId(id) {
 }
 
 export function clearAllSessions() {
-  return serialize(() => chrome.storage.local.set({ sessions: {}, activeSessionId: null }));
+  return serialize(async () => {
+    const all = await chrome.storage.local.get(null);
+    await chrome.storage.local.remove(Object.keys(all).filter(k => k.startsWith('attachments:')));
+    await chrome.storage.local.set({ sessions: {}, activeSessionId: null });
+  });
 }

@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS = {
   demoMode: false,          // scripted tutor, no API calls — for previewing the UI
   demoDelayMs: 700,         // demo mode only: simulated thinking time
   biologyOnly: true,
+  llmCheck: true,           // ask Gemini about unclear prompts (reads attached images)
   sensitivity: 'medium',    // low | medium | high
   sites: { gemini: true, chatgpt: true, claude: true },
   quizLength: 3,            // 1–3 questions

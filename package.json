@@ -1,6 +1,6 @@
 {
   "name": "socratic-ai",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "SocraticAI Chrome extension prototype \u2014 Think Deeper, Learn Forever",
   "scripts": {
@@ -8,6 +8,8 @@
     "test:e2e": "node tests/e2e.mjs",
     "package": "node scripts/package.mjs",
     "screens": "node tests/screens.mjs",
-    "test:live": "node tests/live-gemini.cjs"
+    "test:live": "node tests/live-gemini.cjs",
+    "test:ai": "node tests/e2e-ai.mjs",
+    "test:live-ai": "node tests/live-gemini-ai.cjs"
   }
 }

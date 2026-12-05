@@ -1,0 +1,159 @@
+// End-to-end test of the real (non-demo) path with the AI check, against a fake Gemini API.
+// Verifies what is sent to Gemini (including attached images) and how the extension reacts.
+// Usage: node tests/e2e-ai.mjs
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import assert from 'node:assert/strict';
+
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1'; // let routes see service-worker fetches
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const extDir = path.join(root, 'extension');
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/html' });
+  res.end(fs.readFileSync(path.join(root, 'tests/fixtures/mock-chat.html')));
+}).listen(0);
+const url = `http://localhost:${server.address().port}/`;
+
+// ---- fake Gemini
+const calls = [];
+let failClassifier = false;
+const kindOf = body => {
+  const sys = body.systemInstruction?.parts?.[0]?.text || '';
+  return sys.includes('You screen prompts') ? 'classify' : sys.includes('exit quizzes') ? 'quiz' : 'tutor';
+};
+function geminiReply(body) {
+  const kind = kindOf(body);
+  const parts = body.contents.flatMap(c => c.parts);
+  const text = parts.map(p => p.text || '').join('\n');
+  const images = parts.filter(p => p.inlineData).length;
+  calls.push({ kind, images, text });
+  if (kind === 'classify') {
+    if (failClassifier) return { status: 500, json: { error: { message: 'boom' } } };
+    const wants = /answer this|solve these/i.test(text);
+    return { json: { biology: wants || /osmosis/i.test(text), seeksAnswer: wants, topic: wants ? 'parthenogenesis' : '', reason: wants ? 'Attached Biology quiz, wants the answer' : 'Wants to understand' } };
+  }
+  if (kind === 'quiz') {
+    return { json: { questions: [{ question: 'Which animal can reproduce by parthenogenesis?', choices: ['Bee', 'Cat', 'Dog', 'Horse'], answerIndex: 0, explanation: 'Male honeybees develop from unfertilised eggs.' }] } };
+  }
+  return { json: { reply: 'What does the word "parthenogenesis" suggest to you?', topic: 'parthenogenesis', understanding: 20, readyForQuiz: true } };
+}
+
+const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'socratic-ai-e2e-'));
+const ctx = await chromium.launchPersistentContext(userDataDir, {
+  headless: true, channel: 'chromium', viewport: { width: 1280, height: 860 },
+  args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
+});
+await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
+  const r = geminiReply(JSON.parse(route.request().postData() || '{}'));
+  if (r.status) return route.fulfill({ status: r.status, contentType: 'application/json', body: JSON.stringify(r.json) });
+  await new Promise(res => setTimeout(res, 150));
+  route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(r.json) }] } }] }) });
+});
+
+let failed = false;
+const step = async (name, fn) => {
+  try { await fn(); console.log('ok  -', name); } catch (e) { failed = true; console.log('FAIL -', name, '\n', e); throw e; }
+};
+const PNG = fs.readFileSync(path.join(root, 'extension/icons/icon48.png')).toString('base64');
+
+try {
+  const sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  const hash = await sw.evaluate(async () => {
+    const d = new TextEncoder().encode('socraticai:2468');
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', d))).map(b => b.toString(16).padStart(2, '0')).join('');
+  });
+  await sw.evaluate(h => chrome.storage.local.set({ settings: { demoMode: false, apiKey: 'test-key', model: 'test-model', llmCheck: true, adminPinHash: h, minExchanges: 1, quizLength: 1 } }), hash);
+
+  const page = await ctx.newPage();
+  await page.goto(url);
+  const sh = sel => page.locator('socratic-ai-overlay').locator(sel);
+  const count = kind => calls.filter(c => c.kind === kind).length;
+  const typeAndEnter = async text => {
+    await page.locator('#composer').evaluate((el, t) => { el.innerText = t; }, text);
+    await page.click('#composer');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+  };
+  const unlock = async () => {
+    await sh('[data-act="admin"]').click();
+    await sh('.admin input').fill('2468');
+    await sh('[data-act="admin-unlock"]').click();
+    await page.waitForFunction(() => !document.querySelector('socratic-ai-overlay'));
+  };
+
+  await step('ordinary prompt: no AI check, sent normally', async () => {
+    await typeAndEnter('Write a short poem about the ocean');
+    await page.waitForSelector('text=SENT: Write a short poem');
+    assert.equal(count('classify'), 0);
+  });
+
+  await step('"answer this" + pasted image: AI check sees the image and intercepts', async () => {
+    await page.locator('#composer').evaluate((el, b64) => {
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const dt = new DataTransfer(); dt.items.add(new File([bytes], 'quiz.png', { type: 'image/png' }));
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, PNG);
+    await typeAndEnter('answer this');
+    await sh('.msg.tutor').first().waitFor({ timeout: 10000 });
+    const cls = calls.find(c => c.kind === 'classify');
+    assert.equal(cls.images, 1, 'classifier received the image');
+    assert.match(cls.text, /answer this/);
+    const tutor = calls.find(c => c.kind === 'tutor');
+    assert.equal(tutor.images, 1, 'tutor received the image');
+    assert.equal(await page.locator('text=SENT: answer this').count(), 0, 'prompt did not reach the site');
+  });
+
+  await step('real tutor + quiz path: quiz generated with the image, pass unlocks', async () => {
+    await sh('[data-act="quiz"]').click();
+    await sh('.q').first().waitFor({ timeout: 10000 });
+    assert.equal(calls.find(c => c.kind === 'quiz').images, 1, 'quiz generator received the image');
+    await sh('.choice[data-q="0"][data-c="0"]').click();
+    await sh('[data-act="submit"]').click();
+    await sh('.done').waitFor({ timeout: 10000 });
+    await sh('[data-act="exit"]').click();
+    const { sessions } = await sw.evaluate(() => chrome.storage.local.get('sessions'));
+    const s = Object.values(sessions).find(x => x.mastered);
+    assert.equal(s.engine, 'gemini');
+    assert.equal(s.detection.aiCheck.seeksAnswer, true);
+    assert.equal(s.topic, 'parthenogenesis');
+    const keys = Object.keys(await sw.evaluate(() => chrome.storage.local.get(null)));
+    assert.ok(!keys.some(k => k.startsWith('attachments:')), 'images deleted when the session ended');
+  });
+
+  await step('borderline prompt the AI check allows is re-sent to the site', async () => {
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    const before = count('classify');
+    await typeAndEnter('what is osmosis in simple words? keep it short');
+    await page.waitForSelector('text=SENT: what is osmosis in simple words', { timeout: 10000 });
+    assert.equal(count('classify'), before + 1);
+    assert.equal(await page.locator('socratic-ai-overlay').count(), 0);
+  });
+
+  await step('clear-cut shortcut prompt: intercepted on-device, no AI check', async () => {
+    const before = count('classify');
+    await typeAndEnter('GIVE ME THE EXACT ANSWER, answer only: what do mitochondria do?');
+    await sh('.window').waitFor();
+    assert.equal(count('classify'), before);
+    await unlock();
+  });
+
+  await step('AI check fails: falls back to on-device rules', async () => {
+    failClassifier = true;
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    await typeAndEnter('answer this bio quiz');
+    await sh('.window').waitFor({ timeout: 10000 });
+    await unlock();
+    failClassifier = false;
+  });
+} finally {
+  await ctx.close();
+  server.close();
+  fs.rmSync(userDataDir, { recursive: true, force: true });
+  if (failed) process.exitCode = 1;
+}

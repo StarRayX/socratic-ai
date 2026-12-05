@@ -30,7 +30,7 @@ export class GeminiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-async function callGemini({ apiKey, model, systemPrompt, contents }) {
+async function callGemini({ apiKey, model, systemPrompt, contents, signal }) {
   if (!apiKey) throw new GeminiError('No Gemini API key is set. Ask your teacher or researcher to add one in the SocraticAI settings.', 0);
   const res = await fetch(`${API_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
@@ -40,6 +40,7 @@ async function callGemini({ apiKey, model, systemPrompt, contents }) {
       contents,
       generationConfig: { responseMimeType: 'application/json' },
     }),
+    signal,
   });
   if (!res.ok) {
     let detail = '';
@@ -59,14 +60,20 @@ export function parseJson(text) {
   throw new GeminiError('Could not read the AI response.', 200);
 }
 
+// images: [{ mimeType, data (base64) }] the student attached to the intercepted prompt.
+const imageParts = images => (images || []).map(i => ({ inlineData: { mimeType: i.mimeType, data: i.data } }));
+
 // transcript: [{role: 'student'|'tutor', text}]  →  Gemini contents (last turn must be user)
-function toContents(initialPrompt, transcript, hasAttachment) {
-  const attachmentNote = hasAttachment
-    ? '\nThey also attached an image or file that you cannot see. Start by asking them to type out the question (or the part they are stuck on) in their own words.'
-    : '';
+function toContents(initialPrompt, transcript, { hasAttachment = false, images = [] } = {}) {
+  let note = '';
+  if (images.length) note = '\nThey attached the image(s) below; the question they want answered is probably in it. Use it to guide them, but never give its answers.';
+  else if (hasAttachment) note = '\nThey also attached a file that you cannot see. Start by asking them to type out the question (or the part they are stuck on) in their own words.';
   const contents = [{
     role: 'user',
-    parts: [{ text: `The student originally typed this into an AI chatbot:\n"""${initialPrompt}"""${attachmentNote}\n\nBegin the Socratic dialogue. Do not answer it directly.` }],
+    parts: [
+      { text: `The student originally typed this into an AI chatbot:\n"""${initialPrompt}"""${note}\n\nBegin the Socratic dialogue. Do not answer it directly.` },
+      ...imageParts(images),
+    ],
   }];
   for (const m of transcript) {
     contents.push({ role: m.role === 'student' ? 'user' : 'model', parts: [{ text: m.text }] });
@@ -77,11 +84,11 @@ function toContents(initialPrompt, transcript, hasAttachment) {
   return contents;
 }
 
-export async function tutorTurn(settings, initialPrompt, transcript, hasAttachment = false) {
+export async function tutorTurn(settings, initialPrompt, transcript, attachments = {}) {
   const out = await callGemini({
     apiKey: settings.apiKey, model: settings.model,
     systemPrompt: TUTOR_SYSTEM_PROMPT,
-    contents: toContents(initialPrompt, transcript, hasAttachment),
+    contents: toContents(initialPrompt, transcript, attachments),
   });
   return {
     reply: String(out.reply || '').trim() || 'What do you already know about this topic?',
@@ -91,14 +98,45 @@ export async function tutorTurn(settings, initialPrompt, transcript, hasAttachme
   };
 }
 
-export async function generateQuiz(settings, initialPrompt, transcript, topic, count) {
+export const CLASSIFIER_SYSTEM_PROMPT = `You screen prompts that a Junior High School student is about to send to an AI chatbot (Gemini, ChatGPT or Claude).
+Decide two things:
+- biology: is the request about Biology? Judge from the text AND any attached image (a photo or screenshot of a quiz, worksheet or textbook question counts).
+- seeksAnswer: does the student want the AI to hand over answers or finished work instead of helping them understand? Yes for: "answer this", "solve these", "just the letter", "short answer only", "do my homework/worksheet/quiz", pasting or attaching a question with no request to understand it. No for: "explain why…", "help me understand…", "check my reasoning…", asking what a word means in order to learn, or ordinary chat.
+Respond ONLY with JSON: {"biology": boolean, "seeksAnswer": boolean, "topic": string (2-5 words, empty if none), "reason": string (max 15 words)}`;
+
+/** Asks Gemini whether a prompt is a Biology shortcut request. Reads attached images. */
+export async function classifyPrompt(settings, text, images = [], signal) {
+  const out = await callGemini({
+    apiKey: settings.apiKey, model: settings.model,
+    systemPrompt: CLASSIFIER_SYSTEM_PROMPT,
+    contents: [{
+      role: 'user',
+      parts: [
+        { text: `Prompt the student is about to send:\n"""${text}"""${images.length ? `\n(${images.length} attached image(s) below.)` : ''}` },
+        ...imageParts(images),
+      ],
+    }],
+    signal,
+  });
+  return {
+    biology: Boolean(out.biology),
+    seeksAnswer: Boolean(out.seeksAnswer),
+    topic: String(out.topic || '').trim().slice(0, 60),
+    reason: String(out.reason || '').trim().slice(0, 160),
+  };
+}
+
+export async function generateQuiz(settings, initialPrompt, transcript, topic, count, images = []) {
   const convo = transcript.map(m => `${m.role === 'student' ? 'Student' : 'Tutor'}: ${m.text}`).join('\n');
   const out = await callGemini({
     apiKey: settings.apiKey, model: settings.model,
     systemPrompt: QUIZ_SYSTEM_PROMPT,
     contents: [{
       role: 'user',
-      parts: [{ text: `Topic: ${topic || 'see conversation'}\nOriginal question: ${initialPrompt}\n\nConversation:\n${convo}\n\nWrite exactly ${count} question(s).` }],
+      parts: [
+        { text: `Topic: ${topic || 'see conversation'}\nOriginal question: ${initialPrompt}\n\nConversation:\n${convo}\n\nWrite exactly ${count} question(s).${images.length ? ' The attached image is the question the student wanted answered: test the same concept with NEW questions, do not reuse it.' : ''}` },
+        ...imageParts(images),
+      ],
     }],
   });
   return validateQuiz(out, count);

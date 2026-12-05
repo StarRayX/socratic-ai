@@ -91,15 +91,29 @@
     '[class*="attachment" i]', '[data-testid*="attachment" i]', '[data-testid*="file-thumbnail" i]',
     '[data-test-id*="file" i]', 'img[src^="blob:"]', 'img[src^="data:image"]',
   ].join(',');
-  // Markup-independent signal: a file was added on this page (file picker, drag-and-drop or paste)
-  // since the last prompt went through. Cleared when a prompt is sent normally.
+  // Files added on this page (file picker, drag-and-drop or paste) since the last prompt went
+  // through. The images are sent to the AI check and the tutor; the flag works even when the
+  // site's preview markup is unknown. Cleared when a prompt is sent normally.
   let fileAddedAt = 0;
+  let pendingFiles = [];
   let grace = null; // { text, until }: the prompt put back in the box when the overlay unlocked
-  const markFile = list => { if (list && list.length) fileAddedAt = Date.now(); };
+  function markFile(list) {
+    const files = [...(list || [])];
+    if (!files.length) return;
+    fileAddedAt = Date.now();
+    for (const f of files) if (/^image\//.test(f.type) && f.size < 5e6 && pendingFiles.length < 3) pendingFiles.push(f);
+  }
+  function clearFiles() { fileAddedAt = 0; pendingFiles = []; }
   document.addEventListener('change', e => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') markFile(e.target.files); }, true);
   document.addEventListener('drop', e => markFile(e.dataTransfer?.files), true);
   document.addEventListener('paste', e => markFile(e.clipboardData?.files), true);
   const recentFile = () => fileAddedAt && Date.now() - fileAddedAt < 30 * 60 * 1000;
+  const readImages = () => Promise.all(pendingFiles.map(f => new Promise(res => {
+    const r = new FileReader();
+    r.onload = () => res({ mimeType: f.type, data: String(r.result).split(',')[1] || '' });
+    r.onerror = () => res(null);
+    r.readAsDataURL(f);
+  }))).then(list => list.filter(i => i && i.data));
 
   function hasAttachment(composer) {
     if (recentFile()) return true;
@@ -115,27 +129,36 @@
     return [...area.querySelectorAll('img')].some(img => visible(img) && img.getBoundingClientRect().width >= 32);
   }
 
-  function detect(text, composer) {
-    if (!config) { console.info('[SocraticAI] not checked: settings not loaded'); return null; }
-    if (!config.enabled) { console.info('[SocraticAI] not checked: paused'); return null; }
-    if (siteKey !== 'mock' && config.sites && config.sites[siteKey] === false) { console.info('[SocraticAI] not checked: site turned off'); return null; }
-    // Just unlocked (quiz passed or researcher PIN): the next send goes through, so the student can
-    // send the question that was put back in the box without being caught again.
+  const log = msg => console.info('[SocraticAI] ' + msg);
+  const describe = r => `intent ${r.intentScore}/${r.threshold} [${r.matchedRules.join(', ')}] · biology: ${r.isBiology ? 'yes' : 'no'} · attachment: ${r.hasAttachment ? 'yes' : 'no'}`;
+
+  // On-device check. Returns null when SocraticAI shouldn't look at this send at all.
+  function analyzeLocal(text, composer) {
+    if (!config) { log('not checked: settings not loaded'); return null; }
+    if (!config.enabled) { log('not checked: paused'); return null; }
+    if (siteKey !== 'mock' && config.sites && config.sites[siteKey] === false) { log('not checked: site turned off'); return null; }
+    // Just unlocked: the exact prompt put back in the box may be sent once.
     const norm = t => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
     if (grace && grace.until > Date.now() && norm(text) === norm(grace.text)) {
       grace = null;
-      fileAddedAt = 0;
-      console.info('[SocraticAI] allowed · the prompt returned after unlocking');
+      clearFiles();
+      log('allowed · the prompt returned after unlocking');
       return null;
     }
-    const result = Detector.analyze(text, {
+    return Detector.analyze(text, {
       biologyOnly: config.biologyOnly, sensitivity: config.sensitivity, hasAttachment: hasAttachment(composer),
     });
-    // One line per send so missed prompts can be diagnosed from the page console.
-    console.info(`[SocraticAI] ${result.intercept ? 'intercepted' : 'allowed'} · intent ${result.intentScore}/${result.threshold}` +
-      ` [${result.matchedRules.join(', ')}] · biology: ${result.isBiology ? 'yes' : 'no'} · attachment: ${result.hasAttachment ? 'yes' : 'no'}`);
-    if (!result.intercept) fileAddedAt = 0; // this prompt (and its files) goes through
-    return result.intercept ? result : null;
+  }
+
+  // intercept: clear-cut shortcut request · allow: nothing answer-seeking · ask: let Gemini decide
+  function decide(r, text) {
+    if (!config.aiCheck) return r.intercept ? 'intercept' : 'allow';
+    if (r.intercept && r.isBiology && r.intentScore >= r.threshold + 2) return 'intercept';
+    if (r.isBiology || r.hasAttachment || r.intentScore >= r.threshold) return 'ask';
+    // No Biology word, no attachment, weak or no answer-seeking signal: only a long pasted
+    // question (which may use Biology terms the word list doesn't know) is worth checking.
+    if (r.intentScore >= 2 && text.length > 80) return 'ask';
+    return 'allow';
   }
 
   function block(e) {
@@ -144,19 +167,62 @@
     e.stopImmediatePropagation();
   }
 
+  let checking = false;
+  let bypass = false; // our own re-send of a prompt the AI check allowed
+
   function tryIntercept(e, composer) {
+    if (bypass) { bypass = false; return; }
+    if (checking) { block(e); return; }
     const text = composerText(composer).trim();
     if (!text) return;
-    const detection = detect(text, composer);
-    if (!detection) return;
+    const r = analyzeLocal(text, composer);
+    if (!r) return;
+    const band = decide(r, text);
+
+    if (band === 'allow') { log('allowed · ' + describe(r)); clearFiles(); return; }
     if (!config.configured) {
       // Caught, but no Gemini key and demo mode is off: let the prompt through and say why.
-      showNotice('SocraticAI caught this prompt but isn’t set up yet. Add a Gemini API key or turn on demo mode in its settings.');
-      fileAddedAt = 0;
+      log('allowed (not set up) · ' + describe(r));
+      if (r.intercept) showNotice('SocraticAI caught this prompt but isn’t set up yet. Add a Gemini API key or turn on demo mode in its settings.');
+      clearFiles();
       return;
     }
     block(e);
-    launch(text, detection);
+    if (band === 'intercept') {
+      log('intercepted · ' + describe(r));
+      readImages().then(images => launch(text, r, images));
+      return;
+    }
+    aiCheck(text, r, composer);
+  }
+
+  async function aiCheck(text, r, composer) {
+    checking = true;
+    showNotice('SocraticAI is checking…', { sticky: true, quiet: true });
+    const images = await readImages();
+    let verdict = null;
+    try { verdict = await send('classify', { text, images }); } catch (err) { log('AI check failed (' + err.message + '), using on-device rules'); }
+    hideNotice();
+    checking = false;
+    const intercept = verdict ? verdict.intercept : r.intercept;
+    log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}` : 'on-device rules'} · ${describe(r)}`);
+    if (intercept) {
+      const detection = { ...r, topics: verdict?.topic ? [verdict.topic] : r.topics, llm: verdict };
+      launch(text, detection, images);
+    } else {
+      clearFiles();
+      resend(composer);
+    }
+  }
+
+  // Send the prompt the way the student would have: click the site's send button, else press Enter.
+  function resend(composer) {
+    bypass = true;
+    setTimeout(() => { bypass = false; }, 1500);
+    const btn = site.send.map(sel => [...document.querySelectorAll(sel)].filter(isVisible).pop()).find(Boolean);
+    if (btn && !btn.disabled) { btn.click(); return; }
+    composer.focus();
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
   }
 
   // Capture phase on window runs before the site's own handlers.
@@ -189,7 +255,7 @@
   }, true);
 
   // Small non-blocking notice (setup problems only — students never see it once configured).
-  function showNotice(message) {
+  function showNotice(message, opts = {}) {
     let host = document.querySelector('socratic-ai-notice');
     if (!host) {
       host = document.createElement('socratic-ai-notice');
@@ -203,10 +269,13 @@
       </style><div role="status"></div>`;
       document.documentElement.appendChild(host);
     }
-    host.shadowRoot.querySelector('div').textContent = message;
+    const box = host.shadowRoot.querySelector('div');
+    box.textContent = message;
+    box.style.cssText = opts.quiet ? 'background:#fff;color:#0a0a0a;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 8px 24px -12px rgba(0,0,0,.3)' : '';
     clearTimeout(showNotice.t);
-    showNotice.t = setTimeout(() => host.remove(), 7000);
+    if (!opts.sticky) showNotice.t = setTimeout(() => host.remove(), 7000);
   }
+  function hideNotice() { clearTimeout(showNotice.t); document.querySelector('socratic-ai-notice')?.remove(); }
 
   // ---------------------------------------------------------------- overlay
   const ICONS = {
@@ -295,7 +364,7 @@
     overlay.open = false;
     const original = overlay.session?.initialPrompt || '';
     overlay.session = null;
-    fileAddedAt = 0;
+    clearFiles();
     if (document.body) document.body.inert = false;
     document.documentElement.style.overflow = overlay.prevOverflow;
     const c = (overlay.composerEl?.isConnected && overlay.composerEl) || findComposer();
@@ -548,7 +617,8 @@
     }
   }
 
-  async function launch(prompt, detection) {
+  async function launch(prompt, detection, images = []) {
+    clearFiles();
     await mountOverlay();
     overlay.view = 'chat';
     overlay.quizAnswers = [];
@@ -556,7 +626,7 @@
     overlay.session = { initialPrompt: prompt, topic: '', transcript: [], readyForQuiz: false, demo: false };
     render();
     await act(async () => {
-      overlay.session = await send('startSession', { prompt, detection, site: siteKey, host: location.hostname });
+      overlay.session = await send('startSession', { prompt, detection, images, site: siteKey, host: location.hostname });
       if (!overlay.session.transcript.length) overlay.session = await send('tutorNext', { sessionId: overlay.session.id });
     });
   }

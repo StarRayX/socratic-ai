@@ -1,7 +1,7 @@
 // SocraticAI service worker: owns the Socratic engine, the session log and the lock state.
 import { getSettings, checkPin } from './lib/settings.js';
 import { getSession, putSession, updateSession, getActiveSessionId, setActiveSessionId } from './lib/store.js';
-import { tutorTurn, generateQuiz, listModels } from './lib/gemini.js';
+import { tutorTurn, generateQuiz, listModels, classifyPrompt } from './lib/gemini.js';
 import { demoTutorTurn, demoQuiz } from './lib/demo.js';
 
 const now = () => new Date().toISOString();
@@ -31,12 +31,20 @@ function publicSession(s, settings) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// Images attached to an intercepted prompt: kept only while the session is open (for the tutor
+// and quiz), never exported, deleted when the session ends.
+const attKey = id => 'attachments:' + id;
+async function getImages(id) { return (await chrome.storage.local.get(attKey(id)))[attKey(id)] || []; }
+const dropImages = id => chrome.storage.local.remove(attKey(id));
+
 async function runTutor(session, settings) {
   if (session.engine === 'demo') {
     await sleep(settings.demoDelayMs);
     return demoTutorTurn(session.initialPrompt, session.transcript, session.detection.topics, session.detection.hasAttachment);
   }
-  return tutorTurn(settings, session.initialPrompt, session.transcript, session.detection.hasAttachment);
+  return tutorTurn(settings, session.initialPrompt, session.transcript, {
+    hasAttachment: session.detection.hasAttachment, images: await getImages(session.id),
+  });
 }
 
 function applyTutor(s, out) {
@@ -54,6 +62,7 @@ const handlers = {
     return {
       enabled: s.enabled, sites: s.sites, biologyOnly: s.biologyOnly, sensitivity: s.sensitivity,
       hasPin: Boolean(s.adminPinHash), configured: Boolean(s.apiKey) || s.demoMode,
+      aiCheck: s.llmCheck && !s.demoMode && Boolean(s.apiKey),
     };
   },
 
@@ -65,7 +74,7 @@ const handlers = {
     return publicSession(s, await getSettings());
   },
 
-  async startSession({ prompt, detection, site, host }) {
+  async startSession({ prompt, detection, site, host, images }) {
     const settings = await getSettings();
     // Only one locked session at a time; reuse it if one is already open.
     const existing = await handlers.getActiveSession();
@@ -82,6 +91,7 @@ const handlers = {
         intentScore: detection.intentScore, threshold: detection.threshold,
         matchedRules: detection.matchedRules, topics: detection.topics,
         hasAttachment: Boolean(detection.hasAttachment),
+        aiCheck: detection.llm || null,   // Gemini's verdict when the AI check decided
       },
       topic: '',
       transcript: [],
@@ -92,6 +102,7 @@ const handlers = {
       model: settings.demoMode ? 'demo' : settings.model,
     };
     await putSession(session);
+    if (images?.length) await chrome.storage.local.set({ [attKey(session.id)]: images.slice(0, 3) });
     await setActiveSessionId(session.id);
     return publicSession(session, settings);
   },
@@ -134,7 +145,7 @@ const handlers = {
     const count = Math.max(1, Math.min(3, settings.quizLength));
     const questions = s.engine === 'demo'
       ? (await sleep(settings.demoDelayMs), demoQuiz(s.detection.topics, count))
-      : await generateQuiz(settings, s.initialPrompt, s.transcript, s.topic, count);
+      : await generateQuiz(settings, s.initialPrompt, s.transcript, s.topic, count, await getImages(sessionId));
     const updated = await updateSession(sessionId, x => {
       x.quizAttempts.push({ startedAt: now(), submittedAt: null, questions, responses: null, correct: 0, total: questions.length, passed: false });
     });
@@ -163,7 +174,7 @@ const handlers = {
         x.transcript.push({ role: 'tutor', text: `Not quite yet — let's look again at: "${missed[0]}". What part of that question felt tricky?`, at: now() });
       }
     });
-    if (result.passed) await setActiveSessionId(null);
+    if (result.passed) { await setActiveSessionId(null); await dropImages(sessionId); }
     return { ...result, session: publicSession(s, settings) };
   },
 
@@ -173,6 +184,7 @@ const handlers = {
       x.status = 'completed'; x.unlockMethod = 'admin_pin'; x.endedAt = now();
     });
     await setActiveSessionId(null);
+    await dropImages(sessionId);
     return { ok: true };
   },
 
@@ -180,6 +192,21 @@ const handlers = {
   async recordExit({ sessionId, choice }) {
     await updateSession(sessionId, x => { x.exitChoice = String(choice || '').slice(0, 20); });
     return { ok: true };
+  },
+
+  // AI check: does this prompt (and its images) count as a Biology shortcut request?
+  async classify({ text, images }) {
+    const settings = await getSettings();
+    if (!settings.llmCheck || settings.demoMode || !settings.apiKey) return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const started = Date.now();
+    try {
+      const r = await classifyPrompt(settings, String(text || '').slice(0, 4000), (images || []).slice(0, 3), ctrl.signal);
+      return { ...r, intercept: r.seeksAnswer && (r.biology || !settings.biologyOnly), ms: Date.now() - started };
+    } finally {
+      clearTimeout(timer);
+    }
   },
 
   async listModels({ apiKey }) {

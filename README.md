@@ -17,11 +17,11 @@ All 25 screens and states: [docs/screens](docs/screens/README.md).
 ## How it works
 
 1. **Background layer:** a content script runs on `gemini.google.com`, `chatgpt.com` and `claude.ai`. It stays out of the way until the student submits a prompt.
-2. **Detection** ([`extension/lib/detector.js`](extension/lib/detector.js)): checks the prompt on the device for
-   - *shortcut intent*, such as "give me the exact answer", "answer only", "no explanation", "one word", ALL CAPS or "!!!", and
-   - a *Biology topic*, from a Junior High School vocabulary list (cells, photosynthesis, genetics, ecosystems and more).
+2. **Detection** happens in two stages:
+   - **On-device rules** ([`extension/lib/detector.js`](extension/lib/detector.js)) handle the clear-cut cases instantly. An explicit "give me the exact answer" on a Biology term is caught. A prompt with no answer-seeking signal, no Biology word and no attachment goes straight through.
+   - **AI check** ([`classifyPrompt` in gemini.js](extension/lib/gemini.js)): everything in between, including anything with an attached image, is sent to Gemini with the image. Gemini judges whether it is Biology and whether the student wants the answer handed over. While it checks, a small "SocraticAI is checking…" pill shows. If the prompt is fine, SocraticAI sends it on the student's behalf. If the check fails or takes more than 4 seconds, the on-device rules decide.
 
-   If both are present, the Enter key or Send click is blocked before the site sees it.
+   When a prompt is caught, the site never receives it.
 3. **Overlay:** a centered window with three window dots, the title *SocraticAI - Think Deeper, Learn Forever*, gray tutor bubbles, blue student bubbles, and a composer with mic and attachment placeholders. The page behind is dimmed, blurred and made `inert`.
 4. **Socratic engine** ([`extension/lib/gemini.js`](extension/lib/gemini.js)): the Gemini API is prompted never to state the answer and to ask one focused question per turn. It also reports when the student understands the concept.
 5. **Exit quiz:** after a set number of replies, or when the tutor judges the student ready, the student can take a 1–3 question multiple-choice quiz written by Gemini about the session topic. All answers must be correct. If any are wrong, the student goes back to the dialogue and the right answers are not shown.
@@ -32,7 +32,8 @@ The lock cannot be escaped by pressing Escape, reloading the page, or opening a 
 ## Data and privacy
 
 - **Logs stay on the device.** Everything is saved in `chrome.storage.local`. There is no server, database or account.
-- **Only the chat text goes to Gemini**, so it can generate the tutor's replies and the quiz. No logs, participant codes or identities are sent.
+- **What goes to the Gemini API:** prompts that need the AI check, with any attached images, and the tutoring conversation (plus its images) for the tutor's replies and the quiz. This also applies to prompts typed on ChatGPT or Claude, so **mention it in the study's consent form**. You can turn the AI check off in settings, which leaves only the on-device rules. No logs, participant codes or identities are sent.
+- Attached images are kept only while a session is open, are never exported, and are deleted when it ends.
 - Each session records: (1) the initial prompt, (2) the full transcript, (3) every quiz attempt with questions, responses and score, (4) the mastery pass flag. It also records the participant code, the site, timestamps, and the detection score and matched rules.
 - **Export:** the extension menu (toolbar icon) has *Export Data (JSON)* plus three CSVs: one row per session, one per message, and one per quiz answer. The CSVs open directly in Excel or SPSS.
 
@@ -59,7 +60,10 @@ No build step: the extension is plain Manifest V3 JavaScript.
 
 ```bash
 npm test             # unit tests: detector, export, quiz validation
-npm run test:e2e     # loads the extension in headless Chromium and runs the full flow on a mock chat page
+npm run test:e2e     # loads the extension in headless Chromium and runs the full flow on a mock chat page (demo mode)
+npm run test:ai      # real (non-demo) path with the AI check against a fake Gemini API: images, re-send, fallback
+npm run test:live    # live gemini.google.com, demo mode (needs internet)
+npm run test:live-ai # live gemini.google.com, AI-check re-send and image path (needs internet)
 npm run screens      # captures every screen into docs/screens
 npm run package      # builds dist/socratic-ai-v<version>/ and .zip (test-only localhost matches removed)
 ```
