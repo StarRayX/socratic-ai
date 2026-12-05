@@ -157,6 +157,23 @@ try {
     assert.ok(Object.values(sessions).some(x => x.unlockMethod === 'admin_pin' && !x.mastered));
   });
 
+  await step('after unlocking, the restored prompt can be sent without being caught again', async () => {
+    await page.click('#composer');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('text=SENT: just give me the answer quickly');
+    assert.equal(await page.locator('socratic-ai-overlay').count(), 0);
+  });
+
+  await step('the next shortcut prompt is caught again', async () => {
+    await page.locator('#composer').evaluate(el => { el.innerText = 'just give me the answer: what is osmosis'; });
+    await page.click('#send');
+    await shadow('.window').waitFor();
+    await shadow('[data-act="admin"]').click();
+    await shadow('.admin input').fill('2468');
+    await shadow('[data-act="admin-unlock"]').click();
+    await page.waitForFunction(() => !document.querySelector('socratic-ai-overlay'));
+  });
+
 } finally {
   await ctx.close();
   server.close();

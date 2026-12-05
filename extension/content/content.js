@@ -91,11 +91,23 @@
     '[class*="attachment" i]', '[data-testid*="attachment" i]', '[data-testid*="file-thumbnail" i]',
     '[data-test-id*="file" i]', 'img[src^="blob:"]', 'img[src^="data:image"]',
   ].join(',');
+  // Markup-independent signal: a file was added on this page (file picker, drag-and-drop or paste)
+  // since the last prompt went through. Cleared when a prompt is sent normally.
+  let fileAddedAt = 0;
+  let grace = null; // { text, until }: the prompt put back in the box when the overlay unlocked
+  const markFile = list => { if (list && list.length) fileAddedAt = Date.now(); };
+  document.addEventListener('change', e => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') markFile(e.target.files); }, true);
+  document.addEventListener('drop', e => markFile(e.dataTransfer?.files), true);
+  document.addEventListener('paste', e => markFile(e.clipboardData?.files), true);
+  const recentFile = () => fileAddedAt && Date.now() - fileAddedAt < 30 * 60 * 1000;
+
   function hasAttachment(composer) {
+    if (recentFile()) return true;
     if (!composer) return false;
-    // Walk up to the input area (Gemini: fieldset.input-area-fieldset; ChatGPT/Claude: form or fieldset).
-    // Prefer the outermost input container: on Gemini an inner div is also called "*input-area*".
+    // Input area: Gemini fieldset.input-area-fieldset (previews can sit in its .input-area parent);
+    // ChatGPT/Claude: form or fieldset. Prefer these over inner divs also named "*input-area*".
     let area = composer.closest('fieldset, form') || composer.closest('[class*="input-area" i], [class*="composer" i]');
+    if (area?.parentElement && /input-area|composer/i.test(String(area.parentElement.className) + area.parentElement.tagName)) area = area.parentElement;
     if (!area) { area = composer; for (let i = 0; i < 6 && area.parentElement; i++) area = area.parentElement; }
     const visible = el => !composer.contains(el) && el.getClientRects().length > 0;
     if ([...area.querySelectorAll(ATTACHMENT_SEL)].some(visible)) return true;
@@ -104,11 +116,25 @@
   }
 
   function detect(text, composer) {
-    if (!config || !config.enabled) return null;
-    if (siteKey !== 'mock' && config.sites && config.sites[siteKey] === false) return null;
+    if (!config) { console.info('[SocraticAI] not checked: settings not loaded'); return null; }
+    if (!config.enabled) { console.info('[SocraticAI] not checked: paused'); return null; }
+    if (siteKey !== 'mock' && config.sites && config.sites[siteKey] === false) { console.info('[SocraticAI] not checked: site turned off'); return null; }
+    // Just unlocked (quiz passed or researcher PIN): the next send goes through, so the student can
+    // send the question that was put back in the box without being caught again.
+    const norm = t => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (grace && grace.until > Date.now() && norm(text) === norm(grace.text)) {
+      grace = null;
+      fileAddedAt = 0;
+      console.info('[SocraticAI] allowed · the prompt returned after unlocking');
+      return null;
+    }
     const result = Detector.analyze(text, {
       biologyOnly: config.biologyOnly, sensitivity: config.sensitivity, hasAttachment: hasAttachment(composer),
     });
+    // One line per send so missed prompts can be diagnosed from the page console.
+    console.info(`[SocraticAI] ${result.intercept ? 'intercepted' : 'allowed'} · intent ${result.intentScore}/${result.threshold}` +
+      ` [${result.matchedRules.join(', ')}] · biology: ${result.isBiology ? 'yes' : 'no'} · attachment: ${result.hasAttachment ? 'yes' : 'no'}`);
+    if (!result.intercept) fileAddedAt = 0; // this prompt (and its files) goes through
     return result.intercept ? result : null;
   }
 
@@ -126,6 +152,7 @@
     if (!config.configured) {
       // Caught, but no Gemini key and demo mode is off: let the prompt through and say why.
       showNotice('SocraticAI caught this prompt but isn’t set up yet. Add a Gemini API key or turn on demo mode in its settings.');
+      fileAddedAt = 0;
       return;
     }
     block(e);
@@ -268,10 +295,13 @@
     overlay.open = false;
     const original = overlay.session?.initialPrompt || '';
     overlay.session = null;
+    fileAddedAt = 0;
     if (document.body) document.body.inert = false;
     document.documentElement.style.overflow = overlay.prevOverflow;
     const c = (overlay.composerEl?.isConnected && overlay.composerEl) || findComposer();
     if (c) restorePrompt(c, nextPrompt || original, Boolean(nextPrompt && nextPrompt !== original));
+    // That exact text may be sent once without being caught again (edited text is checked normally).
+    grace = { text: (c && composerText(c)) || nextPrompt || original, until: Date.now() + 10 * 60 * 1000 };
   }
 
   // Leave the prompt in the site's chat box, editable, caret at the end. The original prompt is

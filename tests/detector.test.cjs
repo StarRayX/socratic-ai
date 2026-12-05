@@ -55,7 +55,11 @@ test('reports detected topics', () => {
 
 test('attachment: "answer this quiz" with an image counts (question is in the image)', () => {
   assert.equal(analyze('answer this quiz', { hasAttachment: true }).intercept, true);
-  assert.equal(analyze('solve these', { hasAttachment: true }).intercept, false, 'weak intent alone is not enough');
+  assert.equal(analyze('answer this', { hasAttachment: true }).intercept, true, 'the most common case');
+  assert.equal(analyze('solve these', { hasAttachment: true }).intercept, true);
+  assert.equal(analyze('answer this', { hasAttachment: false }).intercept, false, 'no subject, no attachment');
+  assert.equal(analyze('can you explain this diagram?', { hasAttachment: true }).intercept, false, 'asking to understand is fine');
+  assert.equal(analyze('what is this', { hasAttachment: true }).intercept, false);
   assert.equal(analyze('answer this quiz', { hasAttachment: false }).intercept, false);
 });
 

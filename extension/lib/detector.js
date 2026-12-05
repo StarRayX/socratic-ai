@@ -114,8 +114,9 @@
 
     const threshold = { low: 5, medium: 3, high: 2 }[options.sensitivity] || 3;
     const otherSubject = OTHER_SUBJECT_RE.test(input);
+    // The question is in the attachment: a short "answer this" is then a full shortcut request.
+    if (options.hasAttachment && score > 0) { score += 1; matchedRules.push('attachment'); }
     const attachmentCounts = Boolean(options.hasAttachment) && !isBiology && !otherSubject;
-    if (attachmentCounts) matchedRules.push('attachment');
     const topicOk = options.biologyOnly ? (isBiology || attachmentCounts) : true;
 
     return {

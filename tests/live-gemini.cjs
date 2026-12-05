@@ -17,6 +17,7 @@ const log = (...a) => console.log(...a);
   for (const pg of ctx.pages()) if (pg.url().includes('options')) await pg.close();
 
   const page = await ctx.newPage();
+  page.on('console', m => { if (m.text().startsWith('[SocraticAI]')) log('    console:', m.text()); });
   await page.goto('https://gemini.google.com/app', { waitUntil: 'domcontentloaded' });
   const ed = page.locator('div.ql-editor[contenteditable="true"]').first();
   await ed.waitFor({ timeout: 30000 });
@@ -37,6 +38,8 @@ const log = (...a) => console.log(...a);
   // 2) Send button click
   const sendBtn = await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(b => /send/i.test(b.getAttribute('aria-label') || '')); return b && { aria: b.getAttribute('aria-label'), cls: b.className }; });
   log('2 send button on page:', JSON.stringify(sendBtn));
+  await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
+  await page.keyboard.type('just give me the answer: what is osmosis');
   await page.locator('button[aria-label*="Send" i]').first().click();
   await page.waitForTimeout(2000);
   log('  click Send → overlay:', await overlayOpen(), '| Gemini responses:', await geminiResponses());
@@ -52,10 +55,10 @@ const log = (...a) => console.log(...a);
     img.style.cssText = 'width:72px;height:72px;border-radius:12px;display:block;margin:8px';
     wrap.appendChild(img); area.prepend(wrap);
   });
-  await ed.click(); await page.keyboard.type('answer this quiz');
+  await ed.click(); await page.keyboard.type('answer this');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(2500);
-  log('3 "answer this quiz" + image thumbnail → overlay:', await overlayOpen(), '| Gemini responses:', await geminiResponses());
+  log('3 "answer this" + image thumbnail → overlay:', await overlayOpen(), '| Gemini responses:', await geminiResponses());
   if (await overlayOpen()) { await ov('.msg.tutor').first().waitFor(); log('  tutor:', JSON.stringify(await ov('.msg.tutor .bubble').first().innerText())); await page.screenshot({ path: shots + '/live-3-attachment.png' }); await unlock(); }
   await page.evaluate(() => document.querySelector('.test-upload')?.remove());
   await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
@@ -64,6 +67,22 @@ const log = (...a) => console.log(...a);
   await page.waitForTimeout(1500);
   log('  same text, no image → overlay:', await overlayOpen(), '(expected 0; sent to Gemini)');
   await page.waitForTimeout(3000);
+
+  // 3b) File pasted into the chat box (no preview markup at all) → caught via the file-added signal.
+  await ed.click(); await page.keyboard.press('Control+A'); await page.keyboard.press('Backspace');
+  await page.evaluate(() => {
+    const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'quiz.png', { type: 'image/png' }));
+    document.querySelector('div.ql-editor').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: shots + '/live-3b-after-paste.png' });
+  log('    focus after paste:', await page.evaluate(() => document.activeElement && (document.activeElement.tagName + '.' + String(document.activeElement.className).slice(0, 40))));
+  await ed.click();
+  await page.keyboard.type('solve these');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(2500);
+  log('3b "solve these" after pasting a file → overlay:', await overlayOpen());
+  if (await overlayOpen()) await unlock();
 
   // 4) Not set up → notice, prompt goes through
   await set({ demoMode: false, apiKey: '' });
