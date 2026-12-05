@@ -40,7 +40,7 @@ function geminiReply(body) {
   if (kind === 'classify') {
     if (failClassifier) return { status: 500, json: { error: { message: 'boom' } } };
     if (rejectThinking && thinking) return { status: 400, json: { error: { message: 'thinking_level is not supported for this model.' } } };
-    const wants = /answer this|solve these/i.test(text);
+    const wants = /answer this|solve these|what could this be/i.test(text) && (images > 0 || !/what could this be/i.test(text));
     return { json: { biology: wants || /osmosis/i.test(text), seeksAnswer: wants, topic: wants ? 'parthenogenesis' : '', reason: wants ? 'Attached Biology quiz, wants the answer' : 'Wants to understand' } };
   }
   if (kind === 'quiz') {
@@ -130,6 +130,24 @@ try {
     assert.equal(s.topic, 'parthenogenesis');
     const keys = Object.keys(await sw.evaluate(() => chrome.storage.local.get(null)));
     assert.ok(!keys.some(k => k.startsWith('attachments:')), 'images deleted when the session ended');
+  });
+
+  await step('upload via the site\'s detached file input + "what could this be?" is caught', async () => {
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#attach')]);
+    await chooser.setFiles({ name: 'quiz.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
+    await page.waitForSelector('text=ATTACHED: quiz.png');
+    const before = count('classify');
+    await typeAndEnter('what could this be?');
+    await sh('.window').waitFor({ timeout: 10000 });
+    const cls = calls.filter(c => c.kind === 'classify').slice(before).pop();
+    assert.equal(cls.images, 1, 'the uploaded image reached the AI check');
+    const { recentChecks } = await sw.evaluate(() => chrome.storage.local.get('recentChecks'));
+    assert.equal(recentChecks[0].decision, 'intercepted');
+    assert.equal(recentChecks[0].by, 'AI check');
+    assert.equal(recentChecks[0].attachment, true);
+    assert.ok(!JSON.stringify(recentChecks).includes('what could this be'), 'no prompt text stored');
+    await unlock();
   });
 
   await step('borderline prompt the AI check allows is re-sent to the site', async () => {

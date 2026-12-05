@@ -209,6 +209,14 @@ const handlers = {
     }
   },
 
+  // Diagnostics for settings → Recent checks. No prompt text is stored.
+  async logCheck(entry) {
+    const { recentChecks = [] } = await chrome.storage.local.get('recentChecks');
+    recentChecks.unshift({ at: now(), ...entry });
+    await chrome.storage.local.set({ recentChecks: recentChecks.slice(0, 15) });
+    return true;
+  },
+
   async listModels({ apiKey }) {
     return listModels(apiKey);
   },

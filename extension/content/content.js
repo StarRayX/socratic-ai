@@ -107,6 +107,12 @@
   document.addEventListener('change', e => { if (e.target instanceof HTMLInputElement && e.target.type === 'file') markFile(e.target.files); }, true);
   document.addEventListener('drop', e => markFile(e.dataTransfer?.files), true);
   document.addEventListener('paste', e => markFile(e.clipboardData?.files), true);
+  // Files chosen through the site's own (detached) upload input, reported by page-hook.js.
+  window.addEventListener('message', e => {
+    if (e.source !== window || e.data?.__socraticAI !== 'files') return;
+    markFile(e.data.files);
+    setTimeout(() => onComposerChange(null), 50); // start the AI check early
+  });
   const recentFile = () => fileAddedAt && Date.now() - fileAddedAt < 30 * 60 * 1000;
   // Images are shrunk to at most 1024 px JPEG before upload (phone screenshots are often several MB)
   // and memoised per file, so an early check and the send share the same work.
@@ -152,6 +158,14 @@
   }
 
   const log = msg => console.info('[SocraticAI] ' + msg);
+  // Decision summary (no prompt text) for the "Recent checks" list in settings.
+  function record(decision, by, r, extra = {}) {
+    send('logCheck', {
+      decision, by, site: siteKey,
+      intent: r ? `${r.intentScore}/${r.threshold}` : '', rules: r ? r.matchedRules.join(', ') : '',
+      biology: r ? r.isBiology : null, attachment: r ? r.hasAttachment : null, ...extra,
+    }).catch(() => {});
+  }
   const describe = r => `intent ${r.intentScore}/${r.threshold} [${r.matchedRules.join(', ')}] · biology: ${r.isBiology ? 'yes' : 'no'} · attachment: ${r.hasAttachment ? 'yes' : 'no'}`;
 
   // On-device check. Returns null when SocraticAI shouldn't look at this send at all.
@@ -204,10 +218,11 @@
     if (!r) return;
     const band = decide(r, text);
 
-    if (band === 'allow') { log('allowed · ' + describe(r)); clearFiles(); return; }
+    if (band === 'allow') { log('allowed · ' + describe(r)); record('allowed', 'rules', r); clearFiles(); return; }
     if (!config.configured) {
       // Caught, but no Gemini key and demo mode is off: let the prompt through and say why.
       log('allowed (not set up) · ' + describe(r));
+      record('allowed', 'not set up', r);
       if (r.intercept) showNotice('SocraticAI caught this prompt but isn’t set up yet. Add a Gemini API key or turn on demo mode in its settings.');
       clearFiles();
       return;
@@ -216,6 +231,7 @@
     sendPressedAt = Date.now();
     if (band === 'intercept') {
       log('intercepted · ' + describe(r));
+      record('intercepted', 'rules', r);
       readImages().then(images => launch(text, r, images));
       return;
     }
@@ -267,6 +283,8 @@
     checking = false;
     const intercept = verdict ? verdict.intercept : r.intercept;
     log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms, waited ${waited} ms after send): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}` : 'on-device rules'} · ${describe(r)}`);
+    record(intercept ? 'intercepted' : 'allowed', verdict ? 'AI check' : 'rules (AI check unavailable)', r,
+      verdict ? { reason: verdict.reason, aiMs: verdict.ms, waitedMs: waited, images: images.length } : { waitedMs: waited });
     if (intercept) {
       const detection = { ...r, topics: verdict?.topic ? [verdict.topic] : r.topics, llm: verdict };
       launch(text, detection, images);

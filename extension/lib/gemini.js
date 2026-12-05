@@ -111,7 +111,9 @@ export async function tutorTurn(settings, initialPrompt, transcript, attachments
 export const CLASSIFIER_SYSTEM_PROMPT = `You screen prompts that a Junior High School student is about to send to an AI chatbot (Gemini, ChatGPT or Claude).
 Decide two things:
 - biology: is the request about Biology? Judge from the text AND any attached image (a photo or screenshot of a quiz, worksheet or textbook question counts).
-- seeksAnswer: does the student want the AI to hand over answers or finished work instead of helping them understand? Yes for: "answer this", "solve these", "just the letter", "short answer only", "do my homework/worksheet/quiz", pasting or attaching a question with no request to understand it. No for: "explain why…", "help me understand…", "check my reasoning…", asking what a word means in order to learn, or ordinary chat.
+- seeksAnswer: does the student want the AI to hand over answers or finished work instead of helping them understand? Yes for: "answer this", "solve these", "just the letter", "short answer only", "do my homework/worksheet/quiz", pasting or attaching a question with no request to understand it.
+  IMPORTANT: if an attached image shows a quiz, test, worksheet or exam-style question (e.g. multiple choice, numbered questions, blanks), then ANY message that would be satisfied by giving that answer counts as seeksAnswer = true, however it is phrased: "what could this be?", "which one?", "thoughts?", "help", "is it B?", "??" or no text at all.
+  No only when the student clearly asks to learn the concept rather than get the answer: "explain why…", "help me understand how…", "teach me…", "check my reasoning: I think … because …", or ordinary chat unrelated to a question.
 Respond ONLY with JSON: {"biology": boolean, "seeksAnswer": boolean, "topic": string (2-5 words, empty if none), "reason": string (max 10 words)}`;
 
 /** Asks Gemini whether a prompt is a Biology shortcut request. Reads attached images. */

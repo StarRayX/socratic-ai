@@ -53,3 +53,13 @@ body { background: var(--page); }
   .row { flex-wrap: wrap; gap: 10px; }
   .w-lg { width: 100%; }
 }
+
+/* recent checks */
+.check-row { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: baseline; padding: 10px 16px; font-size: 13px; }
+.check-row + .check-row { border-top: 1px solid var(--line); }
+.check-row time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.check-row .why { color: var(--text-2); min-width: 0; }
+.check-row .why span { color: var(--muted); }
+.check-row b { font-weight: 500; }
+.check-row b.intercepted { color: var(--accent); }
+.check-empty { padding: 16px; font-size: 13px; color: var(--muted); }

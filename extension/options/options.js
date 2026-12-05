@@ -130,10 +130,40 @@ function wire() {
   });
 }
 
+async function renderChecks() {
+  const { recentChecks = [] } = await chrome.storage.local.get('recentChecks');
+  const box = $('checks');
+  box.replaceChildren();
+  if (!recentChecks.length) {
+    box.append(Object.assign(document.createElement('p'), { className: 'check-empty', textContent: 'Nothing yet. Each prompt sent on a monitored site shows up here (without its text).' }));
+    return;
+  }
+  const site = { gemini: 'Gemini', chatgpt: 'ChatGPT', claude: 'Claude', mock: 'Test page' };
+  for (const c of recentChecks) {
+    const row = document.createElement('div');
+    row.className = 'check-row';
+    const time = Object.assign(document.createElement('time'), { textContent: new Date(c.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+    const why = document.createElement('div');
+    why.className = 'why';
+    why.textContent = `${c.by}${c.reason ? ': ' + c.reason : ''}`;
+    const meta = Object.assign(document.createElement('span'), {
+      textContent: ` · ${site[c.site] || c.site} · attachment ${c.attachment ? 'yes' : 'no'}` +
+        (c.images != null ? ` (${c.images} image${c.images === 1 ? '' : 's'} checked)` : '') +
+        (c.aiMs != null ? ` · check ${c.aiMs} ms, waited ${c.waitedMs} ms` : ''),
+    });
+    why.append(meta);
+    const verdict = Object.assign(document.createElement('b'), { className: c.decision, textContent: c.decision === 'intercepted' ? 'Caught' : 'Allowed' });
+    row.append(time, why, verdict);
+    box.append(row);
+  }
+}
+
 async function showForm() {
   $('gate').hidden = true;
   $('form').hidden = false;
   fill(await getSettings());
+  renderChecks();
+  chrome.storage.onChanged.addListener(ch => { if (ch.recentChecks) renderChecks(); });
 }
 
 async function init() {

@@ -17,6 +17,7 @@
   </main>
   <div class="bar">
     <div id="composer" contenteditable="true" role="textbox" aria-label="Prompt"></div>
+    <button id="attach" title="Attach">+</button>
     <button id="send">Send</button>
   </div>
   <script>
@@ -29,6 +30,18 @@
       c.innerText = '';
     };
     document.getElementById('send').addEventListener('click', submit);
+    // Like Gemini: a file input that is never added to the document.
+    document.getElementById('attach').addEventListener('click', () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.addEventListener('change', () => {
+        const p = document.createElement('p');
+        p.textContent = 'ATTACHED: ' + [...input.files].map(f => f.name).join(', ');
+        document.getElementById('log').appendChild(p);
+      });
+      input.click();
+    });
     document.getElementById('composer').addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
     });
