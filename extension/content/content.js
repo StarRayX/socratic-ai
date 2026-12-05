@@ -108,12 +108,34 @@
   document.addEventListener('drop', e => markFile(e.dataTransfer?.files), true);
   document.addEventListener('paste', e => markFile(e.clipboardData?.files), true);
   const recentFile = () => fileAddedAt && Date.now() - fileAddedAt < 30 * 60 * 1000;
-  const readImages = () => Promise.all(pendingFiles.map(f => new Promise(res => {
+  // Images are shrunk to at most 1024 px JPEG before upload (phone screenshots are often several MB)
+  // and memoised per file, so an early check and the send share the same work.
+  const imageCache = new WeakMap();
+  async function encodeImage(file) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * scale)), Math.max(1, Math.round(bmp.height * scale)));
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
+      return { mimeType: 'image/jpeg', data: await blobToBase64(blob) };
+    } catch {
+      return { mimeType: file.type, data: await blobToBase64(file) }; // unsupported format: send as-is
+    }
+  }
+  const blobToBase64 = blob => new Promise(res => {
     const r = new FileReader();
-    r.onload = () => res({ mimeType: f.type, data: String(r.result).split(',')[1] || '' });
-    r.onerror = () => res(null);
-    r.readAsDataURL(f);
-  }))).then(list => list.filter(i => i && i.data));
+    r.onload = () => res(String(r.result).split(',')[1] || '');
+    r.onerror = () => res('');
+    r.readAsDataURL(blob);
+  });
+  const readImages = () => Promise.all(pendingFiles.map(f => {
+    if (!imageCache.has(f)) imageCache.set(f, encodeImage(f));
+    return imageCache.get(f);
+  })).then(list => list.filter(i => i && i.data));
 
   function hasAttachment(composer) {
     if (recentFile()) return true;
@@ -139,8 +161,10 @@
     if (siteKey !== 'mock' && config.sites && config.sites[siteKey] === false) { log('not checked: site turned off'); return null; }
     // Just unlocked: the exact prompt put back in the box may be sent once.
     const norm = t => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
-    if (grace && grace.until > Date.now() && norm(text) === norm(grace.text)) {
-      grace = null;
+    // It only applies to the very next send; anything else uses it up.
+    const g = grace;
+    grace = null;
+    if (g && g.until > Date.now() && norm(text) === norm(g.text)) {
       clearFiles();
       log('allowed · the prompt returned after unlocking');
       return null;
@@ -168,6 +192,7 @@
   }
 
   let checking = false;
+  let sendPressedAt = 0;
   let bypass = false; // our own re-send of a prompt the AI check allowed
 
   function tryIntercept(e, composer) {
@@ -188,6 +213,7 @@
       return;
     }
     block(e);
+    sendPressedAt = Date.now();
     if (band === 'intercept') {
       log('intercepted · ' + describe(r));
       readImages().then(images => launch(text, r, images));
@@ -196,16 +222,51 @@
     aiCheck(text, r, composer);
   }
 
+  // AI-check results by prompt text + attached files. Checks start while the student is still
+  // typing (after a short pause), so the verdict is usually ready when they press Enter.
+  const checks = new Map();
+  const checkKey = text => String(text).replace(/\s+/g, ' ').trim().toLowerCase() + '|' + pendingFiles.map(f => f.name + f.size).join(',');
+  function startCheck(text) {
+    const key = checkKey(text);
+    if (!checks.has(key)) {
+      const promise = readImages()
+        .then(images => send('classify', { text, images }))
+        .catch(err => { checks.delete(key); log('AI check failed (' + err.message + '), using on-device rules'); return null; });
+      checks.set(key, promise);
+      if (checks.size > 20) checks.delete(checks.keys().next().value);
+    }
+    return checks.get(key);
+  }
+
+  let typingTimer = 0;
+  function onComposerChange(e) {
+    if (overlay.open || !config?.aiCheck || !config.configured || !config.enabled) return;
+    const composer = findComposer(e?.target instanceof Element ? e.target : null);
+    if (!composer) return;
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => {
+      const text = composerText(composer).trim();
+      if (text.length < 4) return;
+      const r = Detector.analyze(text, { biologyOnly: config.biologyOnly, sensitivity: config.sensitivity, hasAttachment: hasAttachment(composer) });
+      if (decide(r, text) === 'ask') startCheck(text);
+    }, 700);
+  }
+  document.addEventListener('input', onComposerChange, true);
+  document.addEventListener('paste', e => { if (e.clipboardData?.files?.length) setTimeout(() => onComposerChange(e), 50); }, true);
+
   async function aiCheck(text, r, composer) {
     checking = true;
-    showNotice('SocraticAI is checking…', { sticky: true, quiet: true });
-    const images = await readImages();
-    let verdict = null;
-    try { verdict = await send('classify', { text, images }); } catch (err) { log('AI check failed (' + err.message + '), using on-device rules'); }
+    const pending = startCheck(text);
+    // Only show the pill if the answer isn't already there.
+    const pill = setTimeout(() => showNotice('SocraticAI is checking…', { sticky: true, quiet: true }), 150);
+    const verdict = await Promise.race([pending, new Promise(res => setTimeout(() => res(null), 3500))]);
+    clearTimeout(pill);
+    const waited = Date.now() - sendPressedAt;
+    const images = await readImages(); // already encoded for the check (memoised)
     hideNotice();
     checking = false;
     const intercept = verdict ? verdict.intercept : r.intercept;
-    log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}` : 'on-device rules'} · ${describe(r)}`);
+    log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms, waited ${waited} ms after send): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}` : 'on-device rules'} · ${describe(r)}`);
     if (intercept) {
       const detection = { ...r, topics: verdict?.topic ? [verdict.topic] : r.topics, llm: verdict };
       launch(text, detection, images);
@@ -219,7 +280,9 @@
   function resend(composer) {
     bypass = true;
     setTimeout(() => { bypass = false; }, 1500);
-    const btn = site.send.map(sel => [...document.querySelectorAll(sel)].filter(isVisible).pop()).find(Boolean);
+    // Never a "Stop response" button (shown while the site is still answering).
+    const isSend = b => isVisible(b) && !/stop/i.test((b.getAttribute('aria-label') || '') + ' ' + b.className);
+    const btn = site.send.map(sel => [...document.querySelectorAll(sel)].filter(isSend).pop()).find(Boolean);
     if (btn && !btn.disabled) { btn.click(); return; }
     composer.focus();
     composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));

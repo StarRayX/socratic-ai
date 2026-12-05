@@ -23,6 +23,8 @@ const url = `http://localhost:${server.address().port}/`;
 // ---- fake Gemini
 const calls = [];
 let failClassifier = false;
+let rejectThinking = false;
+const CLASSIFY_DELAY = 1200; // realistic API latency
 const kindOf = body => {
   const sys = body.systemInstruction?.parts?.[0]?.text || '';
   return sys.includes('You screen prompts') ? 'classify' : sys.includes('exit quizzes') ? 'quiz' : 'tutor';
@@ -31,10 +33,13 @@ function geminiReply(body) {
   const kind = kindOf(body);
   const parts = body.contents.flatMap(c => c.parts);
   const text = parts.map(p => p.text || '').join('\n');
-  const images = parts.filter(p => p.inlineData).length;
-  calls.push({ kind, images, text });
+  const imgs = parts.filter(p => p.inlineData).map(p => p.inlineData);
+  const images = imgs.length;
+  const thinking = Boolean(body.generationConfig?.thinkingConfig);
+  calls.push({ kind, images, text, thinking, imgs, at: Date.now() });
   if (kind === 'classify') {
     if (failClassifier) return { status: 500, json: { error: { message: 'boom' } } };
+    if (rejectThinking && thinking) return { status: 400, json: { error: { message: 'thinking_level is not supported for this model.' } } };
     const wants = /answer this|solve these/i.test(text);
     return { json: { biology: wants || /osmosis/i.test(text), seeksAnswer: wants, topic: wants ? 'parthenogenesis' : '', reason: wants ? 'Attached Biology quiz, wants the answer' : 'Wants to understand' } };
   }
@@ -52,7 +57,7 @@ const ctx = await chromium.launchPersistentContext(userDataDir, {
 await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
   const r = geminiReply(JSON.parse(route.request().postData() || '{}'));
   if (r.status) return route.fulfill({ status: r.status, contentType: 'application/json', body: JSON.stringify(r.json) });
-  await new Promise(res => setTimeout(res, 150));
+  await new Promise(res => setTimeout(res, kindOf(JSON.parse(route.request().postData() || '{}')) === 'classify' ? CLASSIFY_DELAY : 150));
   route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(r.json) }] } }] }) });
 });
 
@@ -71,6 +76,7 @@ try {
   await sw.evaluate(h => chrome.storage.local.set({ settings: { demoMode: false, apiKey: 'test-key', model: 'test-model', llmCheck: true, adminPinHash: h, minExchanges: 1, quizLength: 1 } }), hash);
 
   const page = await ctx.newPage();
+  if (process.env.DEBUG) page.on('console', m => console.log('    page:', m.text()));
   await page.goto(url);
   const sh = sel => page.locator('socratic-ai-overlay').locator(sel);
   const count = kind => calls.filter(c => c.kind === kind).length;
@@ -100,7 +106,7 @@ try {
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }, PNG);
     await typeAndEnter('answer this');
-    await sh('.msg.tutor').first().waitFor({ timeout: 10000 });
+    await sh('.msg.tutor').first().waitFor({ timeout: 10000 }).catch(async e => { console.log('    overlay:', await page.locator('socratic-ai-overlay').evaluate(h => h.shadowRoot.querySelector('.body')?.innerText).catch(() => 'none')); throw e; });
     const cls = calls.find(c => c.kind === 'classify');
     assert.equal(cls.images, 1, 'classifier received the image');
     assert.match(cls.text, /answer this/);
@@ -133,6 +139,55 @@ try {
     await page.waitForSelector('text=SENT: what is osmosis in simple words', { timeout: 10000 });
     assert.equal(count('classify'), before + 1);
     assert.equal(await page.locator('socratic-ai-overlay').count(), 0);
+  });
+
+  await step('check starts while typing: no wait after Enter despite 1.2 s API latency', async () => {
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    await page.click('#composer');
+    const before = count('classify');
+    await page.keyboard.type('what is diffusion in simple words? keep it short', { delay: 15 });
+    await page.waitForTimeout(700 + CLASSIFY_DELAY + 400); // pause, as a student re-reads before sending
+    assert.equal(count('classify'), before + 1, 'checked during the pause, before Enter');
+    const t0 = Date.now();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('text=SENT: what is diffusion in simple words');
+    const waited = Date.now() - t0;
+    console.log(`      waited ${waited} ms after Enter`);
+    assert.ok(waited < 500, `waited ${waited} ms`);
+    assert.equal(count('classify'), before + 1, 'no second call on send');
+  });
+
+  await step('large screenshots are shrunk to <=1024 px JPEG before upload', async () => {
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    await page.evaluate(async () => {
+      const c = new OffscreenCanvas(2400, 1800);
+      const g = c.getContext('2d');
+      for (let i = 0; i < 400; i++) { g.fillStyle = `hsl(${i * 7},70%,50%)`; g.fillRect((i * 97) % 2400, (i * 53) % 1800, 120, 90); }
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      const dt = new DataTransfer(); dt.items.add(new File([blob], 'screenshot.png', { type: 'image/png' }));
+      document.querySelector('#composer').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await typeAndEnter('answer this');
+    await sh('.window').waitFor({ timeout: 10000 });
+    const img = calls.filter(c => c.kind === 'classify').pop().imgs[0];
+    assert.equal(img.mimeType, 'image/jpeg');
+    const dims = await page.evaluate(async b64 => {
+      const bmp = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + b64)).blob());
+      return [bmp.width, bmp.height];
+    }, img.data);
+    assert.deepEqual(dims, [1024, 768]);
+    await unlock();
+  });
+
+  await step('model that rejects the thinking setting: retried without it', async () => {
+    rejectThinking = true;
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    const before = calls.length;
+    await typeAndEnter('what is osmosis in plain words? keep it short');
+    await page.waitForSelector('text=SENT: what is osmosis in plain words', { timeout: 10000 });
+    const tries = calls.slice(before).filter(c => c.kind === 'classify');
+    assert.deepEqual(tries.map(c => c.thinking), [true, false]);
+    rejectThinking = false;
   });
 
   await step('clear-cut shortcut prompt: intercepted on-device, no AI check', async () => {

@@ -30,21 +30,30 @@ export class GeminiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-async function callGemini({ apiKey, model, systemPrompt, contents, signal }) {
+// Models that rejected a thinkingConfig: retried without it and remembered (per service-worker life).
+const noThinkingConfig = new Set();
+
+// thinking: 'minimal' | 'low' | undefined. Gemini 3 models take thinkingLevel; older models reject
+// the field with a 400, in which case the call is retried once without it.
+async function callGemini({ apiKey, model, systemPrompt, contents, signal, thinking, maxOutputTokens }) {
   if (!apiKey) throw new GeminiError('No Gemini API key is set. Ask your teacher or researcher to add one in the SocraticAI settings.', 0);
+  const generationConfig = { responseMimeType: 'application/json' };
+  if (maxOutputTokens) generationConfig.maxOutputTokens = maxOutputTokens;
+  const useThinking = thinking && !noThinkingConfig.has(model);
+  if (useThinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
   const res = await fetch(`${API_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: { responseMimeType: 'application/json' },
-    }),
+    body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
     signal,
   });
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.json())?.error?.message || ''; } catch { /* ignore */ }
+    if (useThinking && res.status === 400 && /thinking/i.test(detail)) {
+      noThinkingConfig.add(model);
+      return callGemini({ apiKey, model, systemPrompt, contents, signal, maxOutputTokens });
+    }
     throw new GeminiError(`Gemini API error ${res.status}${detail ? ': ' + detail : ''}`, res.status);
   }
   const data = await res.json();
@@ -89,6 +98,7 @@ export async function tutorTurn(settings, initialPrompt, transcript, attachments
     apiKey: settings.apiKey, model: settings.model,
     systemPrompt: TUTOR_SYSTEM_PROMPT,
     contents: toContents(initialPrompt, transcript, attachments),
+    thinking: 'low',
   });
   return {
     reply: String(out.reply || '').trim() || 'What do you already know about this topic?',
@@ -102,12 +112,13 @@ export const CLASSIFIER_SYSTEM_PROMPT = `You screen prompts that a Junior High S
 Decide two things:
 - biology: is the request about Biology? Judge from the text AND any attached image (a photo or screenshot of a quiz, worksheet or textbook question counts).
 - seeksAnswer: does the student want the AI to hand over answers or finished work instead of helping them understand? Yes for: "answer this", "solve these", "just the letter", "short answer only", "do my homework/worksheet/quiz", pasting or attaching a question with no request to understand it. No for: "explain why…", "help me understand…", "check my reasoning…", asking what a word means in order to learn, or ordinary chat.
-Respond ONLY with JSON: {"biology": boolean, "seeksAnswer": boolean, "topic": string (2-5 words, empty if none), "reason": string (max 15 words)}`;
+Respond ONLY with JSON: {"biology": boolean, "seeksAnswer": boolean, "topic": string (2-5 words, empty if none), "reason": string (max 10 words)}`;
 
 /** Asks Gemini whether a prompt is a Biology shortcut request. Reads attached images. */
 export async function classifyPrompt(settings, text, images = [], signal) {
   const out = await callGemini({
-    apiKey: settings.apiKey, model: settings.model,
+    apiKey: settings.apiKey, model: settings.checkModel || settings.model,
+    thinking: 'minimal', maxOutputTokens: 512,
     systemPrompt: CLASSIFIER_SYSTEM_PROMPT,
     contents: [{
       role: 'user',

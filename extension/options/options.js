@@ -36,6 +36,7 @@ function fill(s) {
   $('sensitivity').value = s.sensitivity;
   if (document.activeElement !== $('apiKey')) $('apiKey').value = s.apiKey;
   if (document.activeElement !== $('model')) $('model').value = s.model;
+  if (document.activeElement !== $('checkModel')) $('checkModel').value = s.checkModel || '';
   $('demoMode').checked = s.demoMode;
   $('minExchanges').value = String(s.minExchanges);
   $('quizLength').value = String(s.quizLength);
@@ -77,6 +78,7 @@ function wire() {
   $('quizLength').addEventListener('change', e => save({ quizLength: parseInt(e.target.value, 10) }));
   $('apiKey').addEventListener('change', e => save({ apiKey: e.target.value.trim() }));
   $('model').addEventListener('change', e => save({ model: e.target.value.trim() || 'gemini-3.8-flash' }));
+  $('checkModel').addEventListener('change', e => save({ checkModel: e.target.value.trim() }));
   $('participantCode').addEventListener('change', e => save({ participantCode: e.target.value.trim() }));
   $('try').addEventListener('input', updateTry);
 
@@ -90,6 +92,8 @@ function wire() {
       const models = await send('listModels', { apiKey: key });
       $('models').replaceChildren(...models.map(m => Object.assign(document.createElement('option'), { value: m })));
       const wanted = $('model').value.trim();
+      const lite = models.find(m => /flash-lite/.test(m) && !/(image|tts|audio|live|preview)/.test(m));
+      if (lite && !$('checkModel').value) $('checkModel').placeholder = `Same as Model (faster: ${lite})`;
       if (models.includes(wanted)) { out.className = 'ok'; out.textContent = 'Connected. Model available.'; }
       else {
         const flash = models.filter(m => /flash/.test(m) && !/(image|tts|audio|live|embedding)/.test(m));
