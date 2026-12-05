@@ -5,6 +5,7 @@ export const DEFAULT_SETTINGS = {
   apiKey: '',
   model: 'gemini-3.8-flash',
   demoMode: false,          // scripted tutor, no API calls — for previewing the UI
+  demoDelayMs: 700,         // demo mode only: simulated thinking time
   biologyOnly: true,
   sensitivity: 'medium',    // low | medium | high
   sites: { gemini: true, chatgpt: true, claude: true },

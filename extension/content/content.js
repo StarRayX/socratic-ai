@@ -390,10 +390,11 @@
     let inner;
     if (res && res.passed) inner = `<span class="muted">${ICONS.check} Unlocking…</span>`;
     else if (res) inner = `<span class="muted">The right answers stay hidden so you can work them out.</span><button class="btn primary" data-act="back">Back to discussion</button>`;
+    else if (!quiz.length) inner = `<button class="btn ghost" data-act="back">Keep discussing</button>`;
     else inner = `<button class="btn ghost" data-act="back" ${overlay.busy ? 'disabled' : ''}>Keep discussing</button>
       <span class="spacer"></span>
-      ${quiz.length ? `<span class="muted">${answered}/${quiz.length} answered</span>` : ''}
-      <button class="btn primary" data-act="submit" ${!quiz.length || answered < quiz.length || overlay.busy ? 'disabled' : ''}>Submit</button>`;
+      <span class="muted">${answered}/${quiz.length} answered</span>
+      <button class="btn primary" data-act="submit" ${answered < quiz.length || overlay.busy ? 'disabled' : ''}>Submit</button>`;
     return `<footer class="footer"><div class="actionbar">${inner}</div></footer>`;
   }
 

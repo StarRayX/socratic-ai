@@ -10,7 +10,9 @@ questions. The overlay unlocks only after the student passes a short AI-generate
 
 | Dialogue | Exit quiz | Unlocked |
 |---|---|---|
-| ![Dialogue](docs/screenshots/2-dialogue.png) | ![Quiz](docs/screenshots/3-quiz.png) | ![Success](docs/screenshots/4-success.png) |
+| ![Dialogue](docs/screens/07-quiz-unlocked.png) | ![Quiz](docs/screens/12-quiz-answered.png) | ![Success](docs/screens/16-success.png) |
+
+All 25 screens and states: [docs/screens](docs/screens/README.md).
 
 ## How it works
 
@@ -34,17 +36,22 @@ The lock cannot be escaped by pressing Escape, reloading the page, or opening a 
 - Each session records: (1) the initial prompt, (2) the full transcript, (3) every quiz attempt with questions, responses and score, (4) the mastery pass flag. It also records the participant code, the site, timestamps, and the detection score and matched rules.
 - **Export:** the extension menu (toolbar icon) has *Export Data (JSON)* plus three CSVs: one row per session, one per message, and one per quiz answer. The CSVs open directly in Excel or SPSS.
 
-## Setup (research team)
+## Install (research team)
 
-1. Download or clone this repo.
-2. Open Chrome and go to `chrome://extensions`. Turn on **Developer mode**, click **Load unpacked**, and choose the `extension/` folder.
-3. The settings page opens automatically:
+1. Get the package: run `npm run package` (or download `socratic-ai-v<version>.zip` from whoever built it) and unzip it to a folder that will stay put, e.g. `Documents/SocraticAI`. Chrome loads it from that folder.
+2. Open Chrome and go to `chrome://extensions`. Turn on **Developer mode** (top right), click **Load unpacked**, and select the unzipped folder (the one containing `manifest.json`).
+3. Pin SocraticAI from the puzzle-piece menu so the toolbar icon is visible.
+4. The settings page opens automatically:
    - Paste a **Gemini API key** from Google AI Studio (aistudio.google.com, then *Get API key*).
    - Click **Test connection**. It lists the models your key can use. The default is `gemini-3.8-flash`. Pick another fast "flash" model if that one isn't listed.
    - Set a **Researcher PIN**. Once a PIN is set, students cannot open settings, export data or turn the extension off.
    - Enter the anonymous **Participant code** for this laptop, for example `P07`.
    - Use **Try a prompt** to see which prompts would be intercepted, and adjust **Sensitivity** if needed.
-4. Optional: turn on **Demo mode** to try the full experience without an API key, using a scripted tutor. Don't use it for the actual study.
+5. Optional: turn on **Demo mode** to try the full experience without an API key, using a scripted tutor. Don't use it for the actual study.
+
+To update: replace the folder's contents with the new version and click the reload icon on the SocraticAI card in `chrome://extensions`. Session data is kept.
+
+Chrome only installs extensions from outside the Chrome Web Store as unpacked folders (or through managed school policy). Publishing to the Web Store, even as unlisted, would allow one-click installs and automatic updates.
 
 ## Development
 
@@ -53,8 +60,8 @@ No build step: the extension is plain Manifest V3 JavaScript.
 ```bash
 npm test             # unit tests: detector, export, quiz validation
 npm run test:e2e     # loads the extension in headless Chromium and runs the full flow on a mock chat page
-npm run screenshots  # regenerates docs/screenshots
-npm run package      # zips extension/ for distribution
+npm run screens      # captures every screen into docs/screens
+npm run package      # builds dist/socratic-ai-v<version>/ and .zip (test-only localhost matches removed)
 ```
 
 ```

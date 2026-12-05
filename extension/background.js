@@ -29,10 +29,14 @@ function publicSession(s, settings) {
   };
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function runTutor(session, settings) {
-  return session.engine === 'demo'
-    ? demoTutorTurn(session.initialPrompt, session.transcript, session.detection.topics)
-    : tutorTurn(settings, session.initialPrompt, session.transcript);
+  if (session.engine === 'demo') {
+    await sleep(settings.demoDelayMs);
+    return demoTutorTurn(session.initialPrompt, session.transcript, session.detection.topics);
+  }
+  return tutorTurn(settings, session.initialPrompt, session.transcript);
 }
 
 function applyTutor(s, out) {
@@ -41,6 +45,8 @@ function applyTutor(s, out) {
   s.understanding = out.understanding;
   s.readyForQuiz = s.readyForQuiz || out.readyForQuiz;
 }
+
+const pendingTutor = new Map(); // sessionId -> in-flight tutorNext promise
 
 const handlers = {
   async getConfig() {
@@ -90,12 +96,23 @@ const handlers = {
   },
 
   // Asks the tutor for the next message (used for the opening question and for retries).
-  async tutorNext({ sessionId }) {
-    const settings = await getSettings();
-    const s = await getSession(sessionId);
-    const out = await runTutor(s, settings);
-    const updated = await updateSession(sessionId, x => applyTutor(x, out));
-    return publicSession(updated, settings);
+  // Asks the tutor for its next message — only when the student is owed one. Several tabs can
+  // resume the same locked session at once, so concurrent calls share one request and a call
+  // made after the tutor already replied returns the session unchanged.
+  tutorNext({ sessionId }) {
+    if (!pendingTutor.has(sessionId)) {
+      const run = (async () => {
+        const settings = await getSettings();
+        const s = await getSession(sessionId);
+        const last = s.transcript[s.transcript.length - 1];
+        if (last && last.role === 'tutor') return publicSession(s, settings);
+        const out = await runTutor(s, settings);
+        const updated = await updateSession(sessionId, x => applyTutor(x, out));
+        return publicSession(updated, settings);
+      })().finally(() => pendingTutor.delete(sessionId));
+      pendingTutor.set(sessionId, run);
+    }
+    return pendingTutor.get(sessionId);
   },
 
   async studentMessage({ sessionId, text }) {
@@ -115,7 +132,7 @@ const handlers = {
     if (pending) return publicSession(s, settings);
     const count = Math.max(1, Math.min(3, settings.quizLength));
     const questions = s.engine === 'demo'
-      ? demoQuiz(s.detection.topics, count)
+      ? (await sleep(settings.demoDelayMs), demoQuiz(s.detection.topics, count))
       : await generateQuiz(settings, s.initialPrompt, s.transcript, s.topic, count);
     const updated = await updateSession(sessionId, x => {
       x.quizAttempts.push({ startedAt: now(), submittedAt: null, questions, responses: null, correct: 0, total: questions.length, passed: false });
