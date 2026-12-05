@@ -172,26 +172,26 @@ try {
 
   // Extension popup
   const pop = await ctx.newPage();
-  await pop.setViewportSize({ width: 340, height: 460 });
+  await pop.setViewportSize({ width: 300, height: 260 });
   await pop.goto(`chrome-extension://${extId}/popup/popup.html`);
-  await shot(pop, 'popup-locked', 'Extension menu, locked: export needs the researcher PIN.');
-  await pop.fill('#pin', '2468');
-  await pop.click('#pin-go');
-  await shot(pop, 'popup-unlocked', 'Extension menu, unlocked: stats and one-click Export Data.');
+  await shot(pop, 'popup', 'Extension menu: status and session count. This is all a student sees.');
+  await pop.click('#export');
+  await shot(pop, 'popup-export-pin', 'Export data asks for the researcher PIN, then downloads one .zip (JSON + CSVs).');
   await setSettings({ demoMode: false, apiKey: '' });
+  await resetData();
   await pop.reload();
-  await shot(pop, 'popup-no-key', 'Not configured yet: SocraticAI stays inactive until a key is set.');
+  await shot(pop, 'popup-not-set-up', 'Fresh install: not set up yet, one button to settings.');
   await setSettings({ demoMode: true });
 
   // Settings page
   const opt = await ctx.newPage();
-  await opt.setViewportSize({ width: 900, height: 900 });
+  await opt.setViewportSize({ width: 900, height: 760 });
   await opt.goto(`chrome-extension://${extId}/options/options.html`);
   await shot(opt, 'settings-locked', 'Settings, locked behind the researcher PIN.');
   await opt.fill('#gate-pin', '2468');
   await opt.click('#gate-go');
-  await opt.fill('#try', 'Answer it really really short. GIVE ME THE EXACT ANSWER: what do mitochondria do?');
-  await shot(opt, 'settings', 'Settings: Gemini key and model, detection, quiz, research options.', { fullPage: true });
+  await opt.fill('#try', 'just give me the answer: what do mitochondria do?');
+  await shot(opt, 'settings', 'Settings: grouped rows, changes save automatically.', { fullPage: true });
 
   fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify(list, null, 2));
 } finally {

@@ -68,3 +68,30 @@ export function quizToCsv(sessions) {
   }
   return toCsv(header, rows);
 }
+
+const README = `SocraticAI research export
+==========================
+
+sessions.json   Everything, one object per session (prompt, detection, full transcript,
+                every quiz attempt with questions/answers, mastery flag, timestamps).
+sessions.csv    One row per session — start here for statistics.
+messages.csv    One row per chat message — for transcript / discourse analysis.
+quiz.csv        One row per quiz question answered.
+
+Key columns
+  mastered       TRUE when the student passed the exit quiz.
+  unlock_method  quiz = passed the quiz; admin_pin = ended by a researcher.
+  exit_choice    What the student chose to ask the AI next: original | check | example.
+  intent_score   Strength of the "just give me the answer" signal that triggered the session.
+`;
+
+/** All export files, ready to be zipped. */
+export function exportFiles(sessions, meta = {}) {
+  return [
+    { name: 'README.txt', data: README },
+    { name: 'sessions.json', data: sessionsToJson(sessions, meta) },
+    { name: 'sessions.csv', data: '﻿' + sessionsToCsv(sessions) },
+    { name: 'messages.csv', data: '﻿' + messagesToCsv(sessions) },
+    { name: 'quiz.csv', data: '﻿' + quizToCsv(sessions) },
+  ];
+}

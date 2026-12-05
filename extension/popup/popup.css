@@ -1,28 +1,18 @@
-body { width: 340px; padding: 16px; }
-.head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
-.head > div { flex: 1; }
-.head h1 { font-size: 15px; font-weight: 700; }
-.head p { font-size: 12px; }
+body { width: 300px; }
+.pop { padding: 16px; }
 
-.status { display: none; margin-bottom: 12px; padding: 8px 10px; border-radius: 9px; font-size: 12.5px; }
-.status.show { display: block; }
-.status.warn { background: var(--warn-soft); color: var(--warn); }
-.status.ok { background: var(--success-soft); color: var(--success); }
-.status a { color: inherit; font-weight: 600; }
+.head { display: flex; align-items: center; gap: 12px; }
+.head img { border-radius: 9px; }
+.who { flex: 1; min-width: 0; }
+.who h1 { font-size: 15px; line-height: 1.3; }
+.status { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-2); }
+.status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head .icon-btn { margin-right: -6px; }
 
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
-.stats > div { padding: 10px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); text-align: center; }
-.stats b { display: block; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.stats span { font-size: 11px; color: var(--text-2); }
+.data { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.summary { font-size: 13px; color: var(--muted); }
+.summary b { color: var(--text); font-weight: 500; }
+.pin { display: flex; gap: 8px; }
+.pin input { flex: 1; }
 
-.card { padding: 14px; border-radius: 18px; border: 1px solid var(--border); }
-.card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-.card h2 { font-size: 13px; font-weight: 700; }
-#export-actions { display: grid; gap: 8px; }
-#export-actions .row .btn { padding: 0 6px; font-size: 12px; }
-#pin-gate { display: grid; gap: 8px; }
-#pin-gate[hidden], #export-actions[hidden] { display: none; }
-
-.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
-.foot a { color: var(--accent); font-weight: 600; text-decoration: none; font-size: 13px; }
-.foot a:hover { text-decoration: underline; }
+.foot { margin-top: 14px; font-size: 12px; color: var(--muted); }

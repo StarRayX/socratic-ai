@@ -84,10 +84,31 @@
   const isSendButton = el => site.send.some(sel => el.closest?.(sel));
 
   // ---------------------------------------------------------------- interception
-  function shouldIntercept(text) {
-    if (!config || !config.enabled || !config.configured) return null;
+  // Attachments (images/files) waiting to be sent with the prompt. The question is often inside
+  // them, so the detector can't judge the subject from the text alone.
+  const ATTACHMENT_SEL = [
+    'uploader-file-preview', 'uploader-file-preview-container', '[class*="file-preview" i]',
+    '[class*="attachment" i]', '[data-testid*="attachment" i]', '[data-testid*="file-thumbnail" i]',
+    '[data-test-id*="file" i]', 'img[src^="blob:"]', 'img[src^="data:image"]',
+  ].join(',');
+  function hasAttachment(composer) {
+    if (!composer) return false;
+    // Walk up to the input area (Gemini: fieldset.input-area-fieldset; ChatGPT/Claude: form or fieldset).
+    // Prefer the outermost input container: on Gemini an inner div is also called "*input-area*".
+    let area = composer.closest('fieldset, form') || composer.closest('[class*="input-area" i], [class*="composer" i]');
+    if (!area) { area = composer; for (let i = 0; i < 6 && area.parentElement; i++) area = area.parentElement; }
+    const visible = el => !composer.contains(el) && el.getClientRects().length > 0;
+    if ([...area.querySelectorAll(ATTACHMENT_SEL)].some(visible)) return true;
+    // Fallback: any real image thumbnail in the input area (UI icons are SVG/font glyphs, not <img>).
+    return [...area.querySelectorAll('img')].some(img => visible(img) && img.getBoundingClientRect().width >= 32);
+  }
+
+  function detect(text, composer) {
+    if (!config || !config.enabled) return null;
     if (siteKey !== 'mock' && config.sites && config.sites[siteKey] === false) return null;
-    const result = Detector.analyze(text, { biologyOnly: config.biologyOnly, sensitivity: config.sensitivity });
+    const result = Detector.analyze(text, {
+      biologyOnly: config.biologyOnly, sensitivity: config.sensitivity, hasAttachment: hasAttachment(composer),
+    });
     return result.intercept ? result : null;
   }
 
@@ -100,8 +121,13 @@
   function tryIntercept(e, composer) {
     const text = composerText(composer).trim();
     if (!text) return;
-    const detection = shouldIntercept(text);
+    const detection = detect(text, composer);
     if (!detection) return;
+    if (!config.configured) {
+      // Caught, but no Gemini key and demo mode is off: let the prompt through and say why.
+      showNotice('SocraticAI caught this prompt but isn’t set up yet. Add a Gemini API key or turn on demo mode in its settings.');
+      return;
+    }
     block(e);
     launch(text, detection);
   }
@@ -134,6 +160,26 @@
     const composer = findComposer(e.target.querySelector?.(site.composer.join(',')));
     if (composer && e.target.contains(composer)) tryIntercept(e, composer);
   }, true);
+
+  // Small non-blocking notice (setup problems only — students never see it once configured).
+  function showNotice(message) {
+    let host = document.querySelector('socratic-ai-notice');
+    if (!host) {
+      host = document.createElement('socratic-ai-notice');
+      const sh = host.attachShadow({ mode: 'open' });
+      sh.innerHTML = `<style>
+        :host { all: initial; position: fixed; z-index: 2147483647; left: 50%; bottom: 28px; transform: translateX(-50%); }
+        div { max-width: 460px; padding: 12px 16px; border-radius: 14px; background: #0a0a0a; color: #fff;
+          font: 500 13.5px/1.45 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, sans-serif;
+          box-shadow: 0 12px 32px -12px rgba(0,0,0,.4); animation: in .2s ease-out; }
+        @keyframes in { from { opacity: 0; transform: translateY(6px); } }
+      </style><div role="status"></div>`;
+      document.documentElement.appendChild(host);
+    }
+    host.shadowRoot.querySelector('div').textContent = message;
+    clearTimeout(showNotice.t);
+    showNotice.t = setTimeout(() => host.remove(), 7000);
+  }
 
   // ---------------------------------------------------------------- overlay
   const ICONS = {

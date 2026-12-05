@@ -34,9 +34,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function runTutor(session, settings) {
   if (session.engine === 'demo') {
     await sleep(settings.demoDelayMs);
-    return demoTutorTurn(session.initialPrompt, session.transcript, session.detection.topics);
+    return demoTutorTurn(session.initialPrompt, session.transcript, session.detection.topics, session.detection.hasAttachment);
   }
-  return tutorTurn(settings, session.initialPrompt, session.transcript);
+  return tutorTurn(settings, session.initialPrompt, session.transcript, session.detection.hasAttachment);
 }
 
 function applyTutor(s, out) {
@@ -81,6 +81,7 @@ const handlers = {
       detection: {
         intentScore: detection.intentScore, threshold: detection.threshold,
         matchedRules: detection.matchedRules, topics: detection.topics,
+        hasAttachment: Boolean(detection.hasAttachment),
       },
       topic: '',
       transcript: [],

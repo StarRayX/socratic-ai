@@ -12,33 +12,116 @@ function send(type, payload) {
   });
 }
 
+let savedTimer;
+function flash(text = 'Saved') {
+  const el = $('saved');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+async function save(patch) {
+  fill(await saveSettings(patch));
+  flash();
+}
+
 function fill(s) {
-  $('apiKey').value = s.apiKey;
-  $('model').value = s.model;
-  $('demoMode').checked = s.demoMode;
+  $('enabled').checked = s.enabled;
   $('site-gemini').checked = s.sites.gemini;
   $('site-chatgpt').checked = s.sites.chatgpt;
   $('site-claude').checked = s.sites.claude;
   $('biologyOnly').checked = s.biologyOnly;
   $('sensitivity').value = s.sensitivity;
-  $('minExchanges').value = s.minExchanges;
+  if (document.activeElement !== $('apiKey')) $('apiKey').value = s.apiKey;
+  if (document.activeElement !== $('model')) $('model').value = s.model;
+  $('demoMode').checked = s.demoMode;
+  $('minExchanges').value = String(s.minExchanges);
   $('quizLength').value = String(s.quizLength);
-  $('participantCode').value = s.participantCode;
-  $('pin-state').textContent = s.adminPinHash ? 'A PIN is set. Type a new one to change it.' : 'No PIN set — anyone can change settings or unlock sessions.';
+  if (document.activeElement !== $('participantCode')) $('participantCode').value = s.participantCode;
+  $('pin-state').textContent = s.adminPinHash ? 'Set. Locks settings, export and pausing.' : 'Not set. Anyone can change settings.';
+  $('set-pin').textContent = s.adminPinHash ? 'Change' : 'Set PIN';
 }
 
 function updateTry() {
   const text = $('try').value;
   const out = $('try-result');
-  if (!text.trim()) { out.textContent = ''; return; }
+  out.textContent = '';
+  if (!text.trim()) return;
   const r = globalThis.SocraticDetector.analyze(text, { biologyOnly: $('biologyOnly').checked, sensitivity: $('sensitivity').value });
-  out.innerHTML = '';
-  const tag = Object.assign(document.createElement('span'), { className: 'tag ' + (r.intercept ? 'yes' : 'no'), textContent: r.intercept ? 'Intercepted' : 'Allowed' });
-  const detail = document.createElement('span');
-  detail.textContent = `intent ${r.intentScore}/${r.threshold}` +
-    (r.matchedRules.length ? ` (${r.matchedRules.join(', ')})` : '') +
-    ` · biology: ${r.isBiology ? r.topics.join(', ') : 'no'}`;
-  out.append(tag, detail);
+  const verdict = Object.assign(document.createElement('b'), {
+    className: r.intercept ? 'yes' : 'no',
+    textContent: r.intercept ? 'Would be intercepted' : 'Would be sent normally',
+  });
+  const why = r.intercept
+    ? ` · topic: ${r.topics.join(', ')}`
+    : !r.isBiology && $('biologyOnly').checked ? ' · not a Biology prompt' : ' · no shortcut request detected';
+  out.append(verdict, why);
+}
+
+function wire() {
+  const bool = (id, key) => $(id).addEventListener('change', e => save({ [key]: e.target.checked }));
+  bool('enabled', 'enabled');
+  bool('biologyOnly', 'biologyOnly');
+  bool('demoMode', 'demoMode');
+  for (const k of ['gemini', 'chatgpt', 'claude']) {
+    $('site-' + k).addEventListener('change', () => save({
+      sites: { gemini: $('site-gemini').checked, chatgpt: $('site-chatgpt').checked, claude: $('site-claude').checked },
+    }));
+  }
+  $('sensitivity').addEventListener('change', e => { save({ sensitivity: e.target.value }); updateTry(); });
+  $('biologyOnly').addEventListener('change', updateTry);
+  $('minExchanges').addEventListener('change', e => save({ minExchanges: parseInt(e.target.value, 10) }));
+  $('quizLength').addEventListener('change', e => save({ quizLength: parseInt(e.target.value, 10) }));
+  $('apiKey').addEventListener('change', e => save({ apiKey: e.target.value.trim() }));
+  $('model').addEventListener('change', e => save({ model: e.target.value.trim() || 'gemini-3.8-flash' }));
+  $('participantCode').addEventListener('change', e => save({ participantCode: e.target.value.trim() }));
+  $('try').addEventListener('input', updateTry);
+
+  $('test').addEventListener('click', async () => {
+    const out = $('test-result');
+    const key = $('apiKey').value.trim();
+    out.className = '';
+    if (!key) { out.className = 'bad'; out.textContent = 'Add an API key first.'; return; }
+    out.textContent = 'Checking…';
+    try {
+      const models = await send('listModels', { apiKey: key });
+      $('models').replaceChildren(...models.map(m => Object.assign(document.createElement('option'), { value: m })));
+      const wanted = $('model').value.trim();
+      if (models.includes(wanted)) { out.className = 'ok'; out.textContent = 'Connected. Model available.'; }
+      else {
+        const flash = models.filter(m => /flash/.test(m) && !/(image|tts|audio|live|embedding)/.test(m));
+        out.className = 'bad';
+        out.textContent = `Not available. Try ${flash[0] || models[0] || 'another model'}.`;
+      }
+    } catch (err) {
+      out.className = 'bad';
+      out.textContent = /API key/i.test(err.message) ? 'That API key was rejected.' : 'Couldn’t connect. Check the key and internet.';
+    }
+  });
+
+  $('set-pin').addEventListener('click', () => {
+    $('set-pin').hidden = true;
+    $('pin-form').hidden = false;
+    $('newPin').focus();
+  });
+  $('pin-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pin = $('newPin').value.trim();
+    if (pin.length < 4) { $('pin-state').textContent = 'Use at least 4 digits.'; return; }
+    await saveSettings({ adminPinHash: await hashPin(pin) });
+    $('newPin').value = '';
+    $('pin-form').hidden = true;
+    $('set-pin').hidden = false;
+    fill(await getSettings());
+    flash('PIN saved');
+  });
+
+  $('clear').addEventListener('click', async () => {
+    if (!confirm('Delete all SocraticAI session logs from this browser? Export your data first. This cannot be undone.')) return;
+    await clearAllSessions();
+    flash('Data deleted');
+  });
 }
 
 async function showForm() {
@@ -48,80 +131,16 @@ async function showForm() {
 }
 
 async function init() {
+  $('foot').textContent = `Version ${chrome.runtime.getManifest().version} · Chat logs are stored only in this browser.`;
+  wire();
   const s = await getSettings();
-  if (s.adminPinHash) {
-    $('gate').hidden = false;
-    const go = async () => {
-      if (await checkPin($('gate-pin').value)) showForm();
-      else $('gate-err').hidden = false;
-    };
-    $('gate-go').addEventListener('click', go);
-    $('gate-pin').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-    $('gate-pin').focus();
-  } else {
-    showForm();
-  }
-
-  $('toggle-key').addEventListener('click', () => {
-    const k = $('apiKey');
-    k.type = k.type === 'password' ? 'text' : 'password';
-    $('toggle-key').textContent = k.type === 'password' ? 'Show' : 'Hide';
-  });
-
-  $('test').addEventListener('click', async () => {
-    const out = $('test-result');
-    const key = $('apiKey').value.trim();
-    if (!key) { out.className = 'muted bad'; out.textContent = 'Enter an API key first.'; return; }
-    out.className = 'muted'; out.textContent = 'Checking…';
-    try {
-      const models = await send('listModels', { apiKey: key });
-      $('models').innerHTML = '';
-      for (const m of models) $('models').appendChild(Object.assign(document.createElement('option'), { value: m }));
-      const wanted = $('model').value.trim();
-      const flash = models.filter(m => /flash/.test(m) && !/(image|tts|audio|live|embedding)/.test(m));
-      if (models.includes(wanted)) {
-        out.className = 'ok'; out.textContent = `Connected. "${wanted}" is available.`;
-      } else {
-        out.className = 'bad';
-        out.textContent = `Connected, but "${wanted}" isn't available to this key. Try: ${flash.slice(0, 4).join(', ') || models.slice(0, 4).join(', ')}`;
-      }
-    } catch (err) {
-      out.className = 'bad'; out.textContent = err.message;
-    }
-  });
-
-  $('try').addEventListener('input', updateTry);
-  $('biologyOnly').addEventListener('change', updateTry);
-  $('sensitivity').addEventListener('change', updateTry);
-
-  $('clear').addEventListener('click', async () => {
-    if (!confirm('Delete ALL SocraticAI session logs from this browser? Export your data first. This cannot be undone.')) return;
-    await clearAllSessions();
-    $('saved').textContent = 'All session data deleted.';
-  });
-
-  $('form').addEventListener('submit', async e => {
+  if (!s.adminPinHash) return showForm();
+  $('gate').hidden = false;
+  $('gate-pin').focus();
+  $('gate-form').addEventListener('submit', async e => {
     e.preventDefault();
-    const patch = {
-      apiKey: $('apiKey').value.trim(),
-      model: $('model').value.trim() || 'gemini-3.8-flash',
-      demoMode: $('demoMode').checked,
-      sites: { gemini: $('site-gemini').checked, chatgpt: $('site-chatgpt').checked, claude: $('site-claude').checked },
-      biologyOnly: $('biologyOnly').checked,
-      sensitivity: $('sensitivity').value,
-      minExchanges: Math.max(1, Math.min(10, parseInt($('minExchanges').value, 10) || 3)),
-      quizLength: parseInt($('quizLength').value, 10) || 3,
-      participantCode: $('participantCode').value.trim(),
-    };
-    const pin = $('newPin').value.trim();
-    if (pin) {
-      if (pin.length < 4) { $('saved').textContent = 'PIN must be at least 4 characters.'; return; }
-      patch.adminPinHash = await hashPin(pin);
-      $('newPin').value = '';
-    }
-    fill(await saveSettings(patch));
-    $('saved').textContent = 'Saved ✓';
-    setTimeout(() => { $('saved').textContent = ''; }, 2500);
+    if (await checkPin($('gate-pin').value)) showForm();
+    else { $('gate-err').hidden = false; $('gate-pin').select(); }
   });
 }
 

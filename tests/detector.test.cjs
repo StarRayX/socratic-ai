@@ -10,6 +10,9 @@ const shouldIntercept = [
   'one word answer: where does meiosis happen',
   'give me the correct answer for this punnett square question asap',
   'Which is a producer in a food chain? a) lion b) grass c) hawk d) snake. just the letter',
+  'answer this bio quiz',
+  'what is the answer to number 3 on the biology worksheet',
+  'Which organisms reproduce via parthenogenesis? just give me the answer',
 ];
 
 const shouldPass = [
@@ -48,4 +51,21 @@ test('low sensitivity needs stronger signals', () => {
 test('reports detected topics', () => {
   const r = analyze('GIVE ME THE EXACT ANSWER about chloroplasts and photosynthesis');
   assert.deepEqual(r.topics.sort(), ['chloroplasts', 'photosynthesis']);
+});
+
+test('attachment: "answer this quiz" with an image counts (question is in the image)', () => {
+  assert.equal(analyze('answer this quiz', { hasAttachment: true }).intercept, true);
+  assert.equal(analyze('solve these', { hasAttachment: true }).intercept, false, 'weak intent alone is not enough');
+  assert.equal(analyze('answer this quiz', { hasAttachment: false }).intercept, false);
+});
+
+test('attachment: another named subject is not treated as Biology', () => {
+  assert.equal(analyze('answer this math quiz', { hasAttachment: true }).intercept, false);
+  assert.equal(analyze('answer this history worksheet', { hasAttachment: true }).intercept, false);
+});
+
+test('subject words count as Biology but are not reported as topics', () => {
+  const r = analyze('answer this bio quiz');
+  assert.equal(r.isBiology, true);
+  assert.deepEqual(r.topics, []);
 });

@@ -60,10 +60,13 @@ export function parseJson(text) {
 }
 
 // transcript: [{role: 'student'|'tutor', text}]  →  Gemini contents (last turn must be user)
-function toContents(initialPrompt, transcript) {
+function toContents(initialPrompt, transcript, hasAttachment) {
+  const attachmentNote = hasAttachment
+    ? '\nThey also attached an image or file that you cannot see. Start by asking them to type out the question (or the part they are stuck on) in their own words.'
+    : '';
   const contents = [{
     role: 'user',
-    parts: [{ text: `The student originally typed this into an AI chatbot:\n"""${initialPrompt}"""\n\nBegin the Socratic dialogue. Do not answer it directly.` }],
+    parts: [{ text: `The student originally typed this into an AI chatbot:\n"""${initialPrompt}"""${attachmentNote}\n\nBegin the Socratic dialogue. Do not answer it directly.` }],
   }];
   for (const m of transcript) {
     contents.push({ role: m.role === 'student' ? 'user' : 'model', parts: [{ text: m.text }] });
@@ -74,11 +77,11 @@ function toContents(initialPrompt, transcript) {
   return contents;
 }
 
-export async function tutorTurn(settings, initialPrompt, transcript) {
+export async function tutorTurn(settings, initialPrompt, transcript, hasAttachment = false) {
   const out = await callGemini({
     apiKey: settings.apiKey, model: settings.model,
     systemPrompt: TUTOR_SYSTEM_PROMPT,
-    contents: toContents(initialPrompt, transcript),
+    contents: toContents(initialPrompt, transcript, hasAttachment),
   });
   return {
     reply: String(out.reply || '').trim() || 'What do you already know about this topic?',

@@ -80,16 +80,16 @@
     "caption": "Narrow window (small laptop / split screen)."
   },
   {
-    "file": "21-popup-locked.png",
-    "caption": "Extension menu, locked: export needs the researcher PIN."
+    "file": "21-popup.png",
+    "caption": "Extension menu: status and session count. This is all a student sees."
   },
   {
-    "file": "22-popup-unlocked.png",
-    "caption": "Extension menu, unlocked: stats and one-click Export Data."
+    "file": "22-popup-export-pin.png",
+    "caption": "Export data asks for the researcher PIN, then downloads one .zip (JSON + CSVs)."
   },
   {
-    "file": "23-popup-no-key.png",
-    "caption": "Not configured yet: SocraticAI stays inactive until a key is set."
+    "file": "23-popup-not-set-up.png",
+    "caption": "Fresh install: not set up yet, one button to settings."
   },
   {
     "file": "24-settings-locked.png",
@@ -97,6 +97,6 @@
   },
   {
     "file": "25-settings.png",
-    "caption": "Settings: Gemini key and model, detection, quiz, research options."
+    "caption": "Settings: grouped rows, changes save automatically."
   }
 ]

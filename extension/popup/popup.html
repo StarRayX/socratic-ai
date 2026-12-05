@@ -7,54 +7,33 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <header class="head">
-    <img src="../icons/icon48.png" alt="" width="28" height="28">
-    <div>
-      <h1>SocraticAI</h1>
-      <p class="muted">Think Deeper, Learn Forever</p>
-    </div>
-    <label class="switch" title="Turn SocraticAI on or off">
-      <input type="checkbox" id="enabled">
-      <span></span>
-    </label>
-  </header>
-
-  <div id="status" class="status"></div>
-
-  <section class="stats">
-    <div><b id="stat-sessions">0</b><span>Sessions</span></div>
-    <div><b id="stat-mastered">0</b><span>Mastered</span></div>
-    <div><b id="stat-rate">–</b><span>Pass rate</span></div>
-  </section>
-
-  <section class="card" id="admin">
-    <div class="card-head">
-      <h2>Research data</h2>
-      <span class="pill">Stored on this device</span>
-    </div>
-    <div id="pin-gate" hidden>
-      <p class="muted small">Enter the researcher PIN to export data.</p>
-      <div class="row">
-        <input type="password" id="pin" inputmode="numeric" placeholder="PIN" autocomplete="off">
-        <button class="btn" id="pin-go">Unlock</button>
+  <main class="pop">
+    <header class="head">
+      <img src="../icons/icon48.png" alt="" width="36" height="36">
+      <div class="who">
+        <h1>SocraticAI</h1>
+        <p class="status"><i class="dot" id="dot"></i><span id="status">…</span></p>
       </div>
+      <button class="icon-btn" id="open-options" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </header>
+
+    <section class="data">
+      <p class="summary" id="summary"></p>
+
+      <button class="btn primary block" id="setup" hidden>Set up SocraticAI</button>
+      <button class="btn block" id="export" hidden>Export data</button>
+
+      <form class="pin" id="pin-form" hidden>
+        <input type="password" id="pin" inputmode="numeric" placeholder="Researcher PIN" autocomplete="off" aria-label="Researcher PIN">
+        <button class="btn primary" id="pin-go">Export</button>
+      </form>
       <p class="error small" id="pin-err" hidden>Incorrect PIN</p>
-    </div>
-    <div id="export-actions">
-      <button class="btn primary block" id="export-json">Export Data (JSON)</button>
-      <div class="row">
-        <button class="btn block" id="export-csv">Sessions CSV</button>
-        <button class="btn block" id="export-msgs">Messages CSV</button>
-        <button class="btn block" id="export-quiz">Quiz CSV</button>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <footer class="foot">
-    <a href="#" id="open-options">Settings</a>
-    <span class="muted small" id="version"></span>
-  </footer>
-
+    <footer class="foot" id="foot"></footer>
+  </main>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

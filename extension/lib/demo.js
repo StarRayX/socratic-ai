@@ -31,9 +31,12 @@ function pickTopic(topics) {
   return t || 'this Biology idea';
 }
 
-export function demoTutorTurn(initialPrompt, transcript, topics) {
+export function demoTutorTurn(initialPrompt, transcript, topics, hasAttachment) {
   const topic = pickTopic(topics);
   const studentTurns = transcript.filter(m => m.role === 'student').length;
+  if (hasAttachment && studentTurns === 0) {
+    return { reply: "I can't see your attachment. Type out the question you're stuck on, in your own words. What is it asking?", topic: '', understanding: 0, readyForQuiz: false };
+  }
   const reply = QUESTION_LADDER[Math.min(studentTurns, QUESTION_LADDER.length - 1)](topic);
   return {
     reply: studentTurns >= QUESTION_LADDER.length ? `That explanation makes sense! You're ready to check your understanding — press "I'm ready for the quiz".` : reply,

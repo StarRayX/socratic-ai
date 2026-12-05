@@ -1,11 +1,13 @@
-import { getSettings, saveSettings, checkPin } from '../lib/settings.js';
+import { getSettings, checkPin } from '../lib/settings.js';
 import { getAllSessions } from '../lib/store.js';
-import { sessionsToJson, sessionsToCsv, messagesToCsv, quizToCsv } from '../lib/export.js';
+import { exportFiles } from '../lib/export.js';
+import { makeZip } from '../lib/zip.js';
 
 const $ = id => document.getElementById(id);
+const SITE_NAMES = { gemini: 'Gemini', chatgpt: 'ChatGPT', claude: 'Claude' };
 
-function download(filename, text, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+function download(filename, bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: filename });
   document.body.appendChild(a);
   a.click();
@@ -13,74 +15,59 @@ function download(filename, text, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const stamp = () => new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+async function exportZip() {
+  const sessions = await getAllSessions();
+  const version = chrome.runtime.getManifest().version;
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  download(`socraticai-export-${stamp}.zip`, makeZip(exportFiles(sessions, { extensionVersion: version })));
+}
 
 async function init() {
   const settings = await getSettings();
-  const sessions = await getAllSessions();
-  const list = Object.values(sessions);
-  const done = list.filter(s => s.status === 'completed');
-  const mastered = list.filter(s => s.mastered).length;
+  const sessions = Object.values(await getAllSessions());
+  const mastered = sessions.filter(s => s.mastered).length;
+  const configured = Boolean(settings.apiKey) || settings.demoMode;
 
-  $('version').textContent = 'v' + chrome.runtime.getManifest().version;
-  $('enabled').checked = settings.enabled;
-  $('stat-sessions').textContent = list.length;
-  $('stat-mastered').textContent = mastered;
-  $('stat-rate').textContent = done.length ? Math.round((mastered / done.length) * 100) + '%' : '–';
+  // One status line: what SocraticAI is doing right now.
+  const sites = Object.entries(settings.sites).filter(([, on]) => on).map(([k]) => SITE_NAMES[k]);
+  let dot = '', text;
+  if (!configured) text = 'Not set up yet';
+  else if (!settings.enabled) text = 'Paused';
+  else if (settings.demoMode) { dot = 'demo'; text = 'Demo mode · no AI calls'; }
+  else if (!sites.length) text = 'No sites selected';
+  else { dot = 'on'; text = 'Active on ' + sites.join(', '); }
+  $('dot').className = 'dot ' + dot;
+  $('status').textContent = text;
 
-  const status = $('status');
-  if (!settings.apiKey && !settings.demoMode) {
-    status.className = 'status show warn';
-    status.innerHTML = 'No Gemini API key set — SocraticAI is inactive. <a href="#" data-options>Open settings</a>';
-  } else if (settings.demoMode) {
-    status.className = 'status show warn';
-    status.textContent = 'Demo mode is on: scripted tutor, no AI calls.';
-  } else if (settings.enabled) {
-    status.className = 'status show ok';
-    status.textContent = 'Active on ' + Object.entries(settings.sites).filter(([, v]) => v).map(([k]) => ({ gemini: 'Gemini', chatgpt: 'ChatGPT', claude: 'Claude' }[k])).join(', ') + '.';
-  }
+  $('summary').innerHTML = sessions.length
+    ? `<b>${sessions.length}</b> ${sessions.length === 1 ? 'session' : 'sessions'} logged · <b>${mastered}</b> mastered`
+    : 'No sessions logged yet.';
+  $('foot').textContent = `Data stays on this device · v${chrome.runtime.getManifest().version}`;
 
-  if (settings.adminPinHash) {
-    $('pin-gate').hidden = false;
-    $('export-actions').hidden = true;
-  }
+  $('setup').hidden = configured;
+  $('export').hidden = !sessions.length;
 
-  $('enabled').addEventListener('change', async e => {
-    if (settings.adminPinHash && !e.target.checked && $('export-actions').hidden) {
-      // Students cannot switch it off without the PIN.
-      e.target.checked = true;
-      $('pin').focus();
-      $('pin-err').hidden = false;
-      $('pin-err').textContent = 'Enter the researcher PIN first';
-      return;
-    }
-    await saveSettings({ enabled: e.target.checked });
+  $('export').addEventListener('click', () => {
+    if (!settings.adminPinHash) return exportZip();
+    $('export').hidden = true;
+    $('pin-form').hidden = false;
+    $('pin').focus();
   });
-
-  const unlock = async () => {
+  $('pin-form').addEventListener('submit', async e => {
+    e.preventDefault();
     if (await checkPin($('pin').value)) {
-      $('pin-gate').hidden = true;
-      $('export-actions').hidden = false;
+      $('pin-err').hidden = true;
+      await exportZip();
+      $('pin').value = '';
     } else {
-      $('pin-err').textContent = 'Incorrect PIN';
       $('pin-err').hidden = false;
-    }
-  };
-  $('pin-go').addEventListener('click', unlock);
-  $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') unlock(); });
-
-  const fresh = async () => getAllSessions();
-  $('export-json').addEventListener('click', async () => download(`socraticai-${stamp()}.json`, sessionsToJson(await fresh(), { extensionVersion: chrome.runtime.getManifest().version }), 'application/json'));
-  $('export-csv').addEventListener('click', async () => download(`socraticai-sessions-${stamp()}.csv`, '﻿' + sessionsToCsv(await fresh()), 'text/csv'));
-  $('export-msgs').addEventListener('click', async () => download(`socraticai-messages-${stamp()}.csv`, '﻿' + messagesToCsv(await fresh()), 'text/csv'));
-  $('export-quiz').addEventListener('click', async () => download(`socraticai-quiz-${stamp()}.csv`, '﻿' + quizToCsv(await fresh()), 'text/csv'));
-
-  document.addEventListener('click', e => {
-    if (e.target.id === 'open-options' || e.target.hasAttribute('data-options')) {
-      e.preventDefault();
-      chrome.runtime.openOptionsPage();
+      $('pin').select();
     }
   });
+
+  const openOptions = () => chrome.runtime.openOptionsPage();
+  $('open-options').addEventListener('click', openOptions);
+  $('setup').addEventListener('click', openOptions);
 }
 
 init();

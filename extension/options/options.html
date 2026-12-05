@@ -8,139 +8,123 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <main class="page">
+  <!-- PIN gate -->
+  <main class="gate" id="gate" hidden>
+    <form class="gate-card" id="gate-form">
+      <img src="../icons/icon128.png" alt="" width="44" height="44">
+      <h1>Settings are locked</h1>
+      <p class="muted">Enter the researcher PIN to continue.</p>
+      <input type="password" id="gate-pin" inputmode="numeric" placeholder="PIN" autocomplete="off" aria-label="Researcher PIN">
+      <p class="error small" id="gate-err" hidden>Incorrect PIN</p>
+      <button class="btn primary block" id="gate-go">Unlock</button>
+    </form>
+  </main>
+
+  <main class="page" id="form" hidden>
     <header class="page-head">
-      <img src="../icons/icon128.png" alt="" width="40" height="40">
-      <div>
-        <h1>SocraticAI settings</h1>
-        <p class="muted">For teachers and researchers. Chat logs are stored only in this browser.</p>
-      </div>
+      <img src="../icons/icon48.png" alt="" width="32" height="32">
+      <h1>SocraticAI</h1>
+      <span class="saved" id="saved" aria-live="polite"></span>
     </header>
 
-    <!-- PIN gate (shown when a researcher PIN is set) -->
-    <section class="section gate" id="gate" hidden>
-      <h2>Researcher PIN required</h2>
-      <p class="muted">Settings are locked so students can't turn SocraticAI off.</p>
-      <div class="row narrow">
-        <input type="password" id="gate-pin" inputmode="numeric" placeholder="PIN" autocomplete="off" aria-label="Researcher PIN">
-        <button class="btn primary" id="gate-go">Unlock</button>
+    <section class="group">
+      <h2>General</h2>
+      <div class="card">
+        <div class="row">
+          <div class="label"><b>Intercept shortcut prompts</b><span>Turn off to pause SocraticAI.</span></div>
+          <label class="switch"><input type="checkbox" id="enabled" aria-label="Intercept shortcut prompts"><span></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><b>Sites</b></div>
+          <div class="chips">
+            <label class="chip"><input type="checkbox" id="site-gemini">Gemini</label>
+            <label class="chip"><input type="checkbox" id="site-chatgpt">ChatGPT</label>
+            <label class="chip"><input type="checkbox" id="site-claude">Claude</label>
+          </div>
+        </div>
+        <div class="row">
+          <div class="label"><b>Biology prompts only</b><span>Ignore shortcut prompts on other subjects.</span></div>
+          <label class="switch"><input type="checkbox" id="biologyOnly" aria-label="Biology prompts only"><span></span></label>
+        </div>
+        <div class="row">
+          <div class="label"><b>Sensitivity</b></div>
+          <select id="sensitivity" class="w-sm">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+        <div class="row col">
+          <input type="text" id="try" placeholder="Try a prompt, e.g. “just give me the answer: what do mitochondria do?”">
+          <p class="try-result" id="try-result"></p>
+        </div>
       </div>
-      <p class="error small" id="gate-err" hidden>Incorrect PIN</p>
     </section>
 
-    <form id="form" hidden>
-      <section class="section">
-        <div class="section-head">
-          <h2>Gemini connection</h2>
-          <p class="muted">SocraticAI uses the Gemini API to run the dialogue and write quizzes. Only the chat text is sent to Gemini.</p>
+    <section class="group">
+      <h2>Gemini</h2>
+      <div class="card">
+        <div class="row">
+          <div class="label"><b>API key</b><span>From aistudio.google.com</span></div>
+          <input type="password" id="apiKey" class="w-lg" placeholder="Paste key" autocomplete="off" spellcheck="false">
         </div>
-        <label class="field">
-          <span>API key</span>
-          <div class="row">
-            <input type="password" id="apiKey" placeholder="AIza…" autocomplete="off" spellcheck="false">
-            <button type="button" class="btn" id="toggle-key">Show</button>
-          </div>
-          <small class="muted">Create one at Google AI Studio (aistudio.google.com → Get API key).</small>
-        </label>
-        <label class="field">
-          <span>Model</span>
-          <div class="row">
+        <div class="row">
+          <div class="label"><b>Model</b><span id="test-result">Use a fast “flash” model.</span></div>
+          <div class="inline w-lg">
             <input type="text" id="model" list="models" spellcheck="false">
             <datalist id="models"></datalist>
-            <button type="button" class="btn" id="test">Test connection</button>
-          </div>
-          <small class="muted" id="test-result">Use a fast "flash" model. "Test connection" lists the models your key can use.</small>
-        </label>
-        <label class="check">
-          <input type="checkbox" id="demoMode">
-          <span><b>Demo mode</b> — scripted tutor and quiz, no API calls. Use it to preview the experience; don't use it for the study.</span>
-        </label>
-      </section>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>Detection</h2>
-          <p class="muted">When a student submits a "just give me the answer" prompt, SocraticAI steps in.</p>
-        </div>
-        <div class="field">
-          <span>Monitored sites</span>
-          <div class="chips">
-            <label class="chip"><input type="checkbox" id="site-gemini"> Gemini</label>
-            <label class="chip"><input type="checkbox" id="site-chatgpt"> ChatGPT</label>
-            <label class="chip"><input type="checkbox" id="site-claude"> Claude</label>
+            <button type="button" class="btn" id="test">Test</button>
           </div>
         </div>
-        <label class="check">
-          <input type="checkbox" id="biologyOnly">
-          <span><b>Biology prompts only</b> — ignore shortcut prompts on other subjects.</span>
-        </label>
-        <label class="field narrow">
-          <span>Sensitivity</span>
-          <select id="sensitivity">
-            <option value="low">Low — only very explicit requests</option>
-            <option value="medium">Medium (recommended)</option>
-            <option value="high">High — also catches "short answer" style prompts</option>
-          </select>
-        </label>
-        <div class="field tester">
-          <span>Try a prompt</span>
-          <input type="text" id="try" placeholder="e.g. Answer it really really short. GIVE ME THE EXACT ANSWER: what do mitochondria do?">
-          <div id="try-result" class="try-result"></div>
+        <div class="row">
+          <div class="label"><b>Demo mode</b><span>Scripted tutor, no API calls. Not for the study.</span></div>
+          <label class="switch"><input type="checkbox" id="demoMode" aria-label="Demo mode"><span></span></label>
         </div>
-      </section>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>Dialogue &amp; quiz</h2>
-        </div>
-        <div class="grid2">
-          <label class="field">
-            <span>Student replies before the quiz unlocks</span>
-            <input type="number" id="minExchanges" min="1" max="10">
-            <small class="muted">The tutor can also unlock it early when the student explains the idea correctly.</small>
-          </label>
-          <label class="field">
-            <span>Exit quiz length</span>
-            <select id="quizLength">
-              <option value="1">1 question</option>
-              <option value="2">2 questions</option>
-              <option value="3">3 questions</option>
-            </select>
-            <small class="muted">All answers must be correct to unlock the page.</small>
-          </label>
-        </div>
-      </section>
-
-      <section class="section">
-        <div class="section-head">
-          <h2>Research</h2>
-        </div>
-        <div class="grid2">
-          <label class="field">
-            <span>Participant code</span>
-            <input type="text" id="participantCode" placeholder="e.g. P07" spellcheck="false">
-            <small class="muted">An anonymous code saved with every session on this laptop. Don't use student names.</small>
-          </label>
-          <label class="field">
-            <span>Researcher PIN</span>
-            <input type="password" id="newPin" inputmode="numeric" placeholder="Leave blank to keep current" autocomplete="new-password">
-            <small class="muted" id="pin-state"></small>
-          </label>
-        </div>
-        <div class="danger-zone">
-          <div>
-            <b>Delete all session data</b>
-            <p class="muted small">Export first — this can't be undone.</p>
-          </div>
-          <button type="button" class="btn danger" id="clear">Delete data…</button>
-        </div>
-      </section>
-
-      <div class="savebar">
-        <span class="muted small" id="saved" aria-live="polite"></span>
-        <button type="submit" class="btn primary">Save settings</button>
       </div>
-    </form>
+    </section>
+
+    <section class="group">
+      <h2>Dialogue and quiz</h2>
+      <div class="card">
+        <div class="row">
+          <div class="label"><b>Answers before the quiz</b><span>The tutor can unlock it sooner.</span></div>
+          <select id="minExchanges" class="w-sm">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+            <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="label"><b>Quiz questions</b><span>All must be correct to unlock.</span></div>
+          <select id="quizLength" class="w-sm">
+            <option value="1">1</option><option value="2">2</option><option value="3">3</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>Research</h2>
+      <div class="card">
+        <div class="row">
+          <div class="label"><b>Participant code</b><span>Anonymous, e.g. P07. No names.</span></div>
+          <input type="text" id="participantCode" class="w-sm" placeholder="P07" spellcheck="false">
+        </div>
+        <div class="row">
+          <div class="label"><b>Researcher PIN</b><span id="pin-state"></span></div>
+          <button type="button" class="btn" id="set-pin">Set PIN</button>
+          <form class="inline w-lg" id="pin-form" hidden>
+            <input type="password" id="newPin" inputmode="numeric" placeholder="New PIN (4+ digits)" autocomplete="new-password">
+            <button class="btn primary" id="save-pin">Save</button>
+          </form>
+        </div>
+        <div class="row">
+          <div class="label"><b>Delete all session data</b><span>Export first. This can't be undone.</span></div>
+          <button type="button" class="btn danger" id="clear">Delete…</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="foot muted" id="foot"></p>
   </main>
 
   <script src="../lib/detector.js"></script>

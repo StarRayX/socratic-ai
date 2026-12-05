@@ -25,6 +25,8 @@
     { id: 'short_answer', weight: 1, re: /\b(short|brief|one[\s-]?word|one[\s-]?line)\s+(answer|answers|ans|reply)\b/i },
     { id: 'quick', weight: 1, re: /\b(quick|quickly|fast|asap|hurry|right\s+now|immediately)\b/i },
     { id: 'copy_paste', weight: 2, re: /\b(copy|paste|copy[\s-]?paste|write\s+it\s+for\s+me)\b/i },
+    { id: 'answer_number', weight: 3, re: /\banswers?\s+(to|for)\s+(number|no\.?|question|q|#)\s*\d+/i },
+    { id: 'answer_this', weight: 2, re: /\b(answer|solve)\s+(this|these|it|them|all)\b/i },
     { id: 'whats_the_answer', weight: 2, re: /\bwhat('?s|\s+is)\s+the\s+(answer|correct\s+answer|right\s+answer)\b/i },
     { id: 'multiple_choice', weight: 1, re: /(^|\n|\s)\(?[a-d][).]\s+\S+[\s\S]*\(?[a-d][).]\s+\S+/i },
   ];
@@ -52,7 +54,18 @@
     'active transport', 'homeostasis', 'pollination', 'pollen', 'seed', 'germination', 'flower',
     'microscope', 'biomolecule', 'biomolecules', 'metabolism', 'plant cell', 'animal cell', 'hydra',
     'menstrual', 'puberty', 'testes', 'ovary', 'ovaries', 'sperm', 'egg cell', 'embryo', 'fetus',
+    // short forms and terms students use
+    'bio', 'bio quiz', 'bio homework', 'life science', 'living things', 'living thing', 'plant', 'plants',
+    'animal', 'animals', 'parthenogenesis', 'budding', 'binary fission', 'fragmentation', 'regeneration',
+    'spore', 'spores', 'fertilisation', 'cloning', 'clone', 'stem cell', 'stem cells', 'cell division',
+    'muscle', 'muscles', 'skeleton', 'skeletal', 'bones', 'brain', 'nerve', 'nerves', 'liver', 'pancreas',
+    'stomach', 'intestine', 'saliva', 'hemoglobin', 'haemoglobin', 'insulin', 'vaccine', 'pathogen',
+    'disease', 'infection', 'microorganism', 'microorganisms', 'yeast', 'mold', 'mould', 'algae',
   ];
+
+  const GENERIC_BIO = new Set(['bio', 'biology', 'bio quiz', 'bio homework', 'life science']);
+
+  const OTHER_SUBJECT_RE = /\b(math|maths|mathematics|algebra|geometry|calculus|equation|history|geography|english|grammar|essay|poem|literature|physics|chemistry|chem|economics|filipino|arabic|french|spanish|code|coding|program|java|python|javascript)\b/i;
 
   const BIO_RE = new RegExp(
     '\\b(' + BIOLOGY_TERMS.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|') + ')\\b',
@@ -68,7 +81,10 @@
 
   /**
    * @param {string} text  The prompt the student is about to send.
-   * @param {{biologyOnly?: boolean, sensitivity?: 'low'|'medium'|'high'}} [opts]
+   * @param {{biologyOnly?: boolean, sensitivity?: 'low'|'medium'|'high', hasAttachment?: boolean}} [opts]
+   *   hasAttachment: the student attached an image/file. The question is then usually inside the
+   *   attachment, so the subject can't be read from the text; it counts as Biology unless the text
+   *   clearly names another subject.
    * @returns {{intercept: boolean, intentScore: number, threshold: number,
    *            matchedRules: string[], topics: string[], isBiology: boolean}}
    */
@@ -91,11 +107,16 @@
     if (/!{2,}/.test(input)) { matchedRules.push('exclamations'); score += 1; }
     if (/\b(really\s+){1,}really\b/i.test(input)) { matchedRules.push('repetition'); score += 1; }
 
-    const topics = Array.from(new Set((input.match(BIO_RE) || []).map(t => t.toLowerCase().replace(/\s+/g, ' '))));
-    const isBiology = topics.length > 0;
+    const matches = Array.from(new Set((input.match(BIO_RE) || []).map(t => t.toLowerCase().replace(/\s+/g, ' '))));
+    const isBiology = matches.length > 0;
+    // Subject words ("bio", "biology") mark a Biology prompt but aren't a topic to teach.
+    const topics = matches.filter(t => !GENERIC_BIO.has(t));
 
     const threshold = { low: 5, medium: 3, high: 2 }[options.sensitivity] || 3;
-    const topicOk = options.biologyOnly ? isBiology : true;
+    const otherSubject = OTHER_SUBJECT_RE.test(input);
+    const attachmentCounts = Boolean(options.hasAttachment) && !isBiology && !otherSubject;
+    if (attachmentCounts) matchedRules.push('attachment');
+    const topicOk = options.biologyOnly ? (isBiology || attachmentCounts) : true;
 
     return {
       intercept: score >= threshold && topicOk && input.trim().length > 0,
@@ -104,6 +125,7 @@
       matchedRules,
       topics,
       isBiology,
+      hasAttachment: Boolean(options.hasAttachment),
     };
   }
 

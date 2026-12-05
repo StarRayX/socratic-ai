@@ -47,3 +47,20 @@ test('quiz validation drops malformed questions', () => {
 test('parseJson tolerates code fences', () => {
   assert.deepEqual(parseJson('```json\n{"reply":"hi"}\n```'), { reply: 'hi' });
 });
+
+test('export zip is a valid archive with all files', async () => {
+  const { makeZip } = await import('../extension/lib/zip.js');
+  const { exportFiles } = await import('../extension/lib/export.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { execFileSync } = await import('node:child_process');
+  const zip = makeZip(exportFiles(sessions));
+  const p = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'zip-')), 'x.zip');
+  fs.writeFileSync(p, zip);
+  const out = execFileSync('unzip', ['-t', p]).toString();
+  assert.match(out, /No errors detected/);
+  for (const f of ['README.txt', 'sessions.json', 'sessions.csv', 'messages.csv', 'quiz.csv']) assert.match(out, new RegExp(f));
+  const json = execFileSync('unzip', ['-p', p, 'sessions.json']).toString();
+  assert.equal(JSON.parse(json).sessions.length, 1);
+});

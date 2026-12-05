@@ -157,22 +157,6 @@ try {
     assert.ok(Object.values(sessions).some(x => x.unlockMethod === 'admin_pin' && !x.mastered));
   });
 
-  if (shots) {
-    const ext = new URL(sw.url()).host;
-    const opt = await ctx.newPage();
-    await opt.setViewportSize({ width: 900, height: 1400 });
-    await opt.goto(`chrome-extension://${ext}/options/options.html`);
-    await opt.fill('#gate-pin', '2468');
-    await opt.click('#gate-go');
-    await opt.fill('#try', 'Answer it really really short. GIVE ME THE EXACT ANSWER: what do mitochondria do?');
-    await opt.screenshot({ path: path.join(shots, '5-settings.png'), fullPage: true });
-    const pop = await ctx.newPage();
-    await pop.setViewportSize({ width: 340, height: 420 });
-    await pop.goto(`chrome-extension://${ext}/popup/popup.html`);
-    await pop.fill('#pin', '2468');
-    await pop.click('#pin-go');
-    await pop.screenshot({ path: path.join(shots, '6-popup.png') });
-  }
 } finally {
   await ctx.close();
   server.close();
