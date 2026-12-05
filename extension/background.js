@@ -1,0 +1,176 @@
+// SocraticAI service worker: owns the Socratic engine, the session log and the lock state.
+import { getSettings, checkPin } from './lib/settings.js';
+import { getSession, putSession, updateSession, getActiveSessionId, setActiveSessionId } from './lib/store.js';
+import { tutorTurn, generateQuiz, listModels } from './lib/gemini.js';
+import { demoTutorTurn, demoQuiz } from './lib/demo.js';
+
+const now = () => new Date().toISOString();
+const newId = () => 's_' + Date.now().toString(36) + '_' + crypto.getRandomValues(new Uint32Array(1))[0].toString(36);
+
+// Strip answers before sending quiz questions to the page.
+const publicQuiz = qs => qs.map(q => ({ question: q.question, choices: q.choices }));
+
+// Session view the overlay needs to (re)render.
+function publicSession(s, settings) {
+  const pending = (s.quizAttempts || []).find(a => !a.submittedAt);
+  const studentTurns = s.transcript.filter(m => m.role === 'student').length;
+  return {
+    id: s.id,
+    status: s.status,
+    initialPrompt: s.initialPrompt,
+    topic: s.topic,
+    transcript: s.transcript,
+    readyForQuiz: s.readyForQuiz || studentTurns >= settings.minExchanges,
+    understanding: s.understanding || 0,
+    quiz: pending ? publicQuiz(pending.questions) : null,
+    mastered: s.mastered,
+    demo: s.engine === 'demo',
+  };
+}
+
+async function runTutor(session, settings) {
+  return session.engine === 'demo'
+    ? demoTutorTurn(session.initialPrompt, session.transcript, session.detection.topics)
+    : tutorTurn(settings, session.initialPrompt, session.transcript);
+}
+
+function applyTutor(s, out) {
+  s.transcript.push({ role: 'tutor', text: out.reply, at: now() });
+  if (out.topic) s.topic = out.topic;
+  s.understanding = out.understanding;
+  s.readyForQuiz = s.readyForQuiz || out.readyForQuiz;
+}
+
+const handlers = {
+  async getConfig() {
+    const s = await getSettings();
+    return {
+      enabled: s.enabled, sites: s.sites, biologyOnly: s.biologyOnly, sensitivity: s.sensitivity,
+      hasPin: Boolean(s.adminPinHash), configured: Boolean(s.apiKey) || s.demoMode,
+    };
+  },
+
+  async getActiveSession() {
+    const id = await getActiveSessionId();
+    if (!id) return null;
+    const s = await getSession(id);
+    if (!s || s.status !== 'in_progress') { await setActiveSessionId(null); return null; }
+    return publicSession(s, await getSettings());
+  },
+
+  async startSession({ prompt, detection, site, host }) {
+    const settings = await getSettings();
+    // Only one locked session at a time; reuse it if one is already open.
+    const existing = await handlers.getActiveSession();
+    if (existing) return existing;
+
+    const session = {
+      id: newId(),
+      participantCode: settings.participantCode || '',
+      site, host,
+      startedAt: now(), endedAt: null,
+      status: 'in_progress',
+      initialPrompt: prompt,
+      detection: {
+        intentScore: detection.intentScore, threshold: detection.threshold,
+        matchedRules: detection.matchedRules, topics: detection.topics,
+      },
+      topic: '',
+      transcript: [],
+      quizAttempts: [],
+      mastered: false,
+      unlockMethod: null,
+      engine: settings.demoMode ? 'demo' : 'gemini',
+      model: settings.demoMode ? 'demo' : settings.model,
+    };
+    await putSession(session);
+    await setActiveSessionId(session.id);
+    return publicSession(session, settings);
+  },
+
+  // Asks the tutor for the next message (used for the opening question and for retries).
+  async tutorNext({ sessionId }) {
+    const settings = await getSettings();
+    const s = await getSession(sessionId);
+    const out = await runTutor(s, settings);
+    const updated = await updateSession(sessionId, x => applyTutor(x, out));
+    return publicSession(updated, settings);
+  },
+
+  async studentMessage({ sessionId, text }) {
+    const settings = await getSettings();
+    const clean = String(text || '').trim().slice(0, 2000);
+    if (!clean) throw new Error('Empty message');
+    let s = await updateSession(sessionId, x => { x.transcript.push({ role: 'student', text: clean, at: now() }); });
+    const out = await runTutor(s, settings);
+    s = await updateSession(sessionId, x => applyTutor(x, out));
+    return publicSession(s, settings);
+  },
+
+  async startQuiz({ sessionId }) {
+    const settings = await getSettings();
+    const s = await getSession(sessionId);
+    const pending = s.quizAttempts.find(a => !a.submittedAt);
+    if (pending) return publicSession(s, settings);
+    const count = Math.max(1, Math.min(3, settings.quizLength));
+    const questions = s.engine === 'demo'
+      ? demoQuiz(s.detection.topics, count)
+      : await generateQuiz(settings, s.initialPrompt, s.transcript, s.topic, count);
+    const updated = await updateSession(sessionId, x => {
+      x.quizAttempts.push({ startedAt: now(), submittedAt: null, questions, responses: null, correct: 0, total: questions.length, passed: false });
+    });
+    return publicSession(updated, settings);
+  },
+
+  async submitQuiz({ sessionId, responses }) {
+    const settings = await getSettings();
+    let result;
+    const s = await updateSession(sessionId, x => {
+      const a = x.quizAttempts.find(q => !q.submittedAt);
+      if (!a) throw new Error('No quiz in progress');
+      a.responses = a.questions.map((_, i) => (Number.isInteger(responses?.[i]) ? responses[i] : null));
+      a.correct = a.questions.reduce((n, q, i) => n + (a.responses[i] === q.answerIndex ? 1 : 0), 0);
+      a.passed = a.correct === a.total;
+      a.submittedAt = now();
+      result = {
+        passed: a.passed, correct: a.correct, total: a.total,
+        feedback: a.questions.map((q, i) => ({ correct: a.responses[i] === q.answerIndex, answerIndex: q.answerIndex, explanation: q.explanation })),
+      };
+      if (a.passed) {
+        x.mastered = true; x.unlockMethod = 'quiz'; x.status = 'completed'; x.endedAt = now();
+      } else {
+        // Back to dialogue: the tutor revisits the missed ideas.
+        const missed = a.questions.filter((q, i) => a.responses[i] !== q.answerIndex).map(q => q.question);
+        x.transcript.push({ role: 'tutor', text: `Not quite yet — let's look again at: "${missed[0]}". What part of that question felt tricky?`, at: now() });
+      }
+    });
+    if (result.passed) await setActiveSessionId(null);
+    return { ...result, session: publicSession(s, settings) };
+  },
+
+  async adminUnlock({ sessionId, pin }) {
+    if (!(await checkPin(pin))) return { ok: false };
+    await updateSession(sessionId, x => {
+      x.status = 'completed'; x.unlockMethod = 'admin_pin'; x.endedAt = now();
+    });
+    await setActiveSessionId(null);
+    return { ok: true };
+  },
+
+  async listModels({ apiKey }) {
+    return listModels(apiKey);
+  },
+};
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  const fn = handlers[msg?.type];
+  if (!fn) return false;
+  fn(msg.payload || {})
+    .then(data => sendResponse({ ok: true, data }))
+    .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
+  return true; // async response
+});
+
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason === 'install') chrome.runtime.openOptionsPage();
+});

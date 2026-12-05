@@ -1,0 +1,83 @@
+# SocraticAI — *Think Deeper, Learn Forever*
+
+A Chrome extension prototype for the Research in Daily Life 2 study
+*"The Impact of Socratic AI on Student Learning of Junior High School Students in The Philippine School Dubai"*
+(Group 6 — Mendoza J, Adoan, Aniciete, Cesario).
+
+When a student types a "just give me the answer" Biology prompt into **Gemini, ChatGPT or Claude**, SocraticAI
+stops the prompt from being sent, locks the page behind a blurred overlay, and guides the student with Socratic
+questions. The overlay unlocks only after the student passes a short AI-generated exit quiz.
+
+| Dialogue | Exit quiz | Unlocked |
+|---|---|---|
+| ![Dialogue](docs/screenshots/2-dialogue.png) | ![Quiz](docs/screenshots/3-quiz.png) | ![Success](docs/screenshots/4-success.png) |
+
+## How it works
+
+1. **Background layer:** a content script runs on `gemini.google.com`, `chatgpt.com` and `claude.ai`. It stays out of the way until the student submits a prompt.
+2. **Detection** ([`extension/lib/detector.js`](extension/lib/detector.js)): checks the prompt on the device for
+   - *shortcut intent*, such as "give me the exact answer", "answer only", "no explanation", "one word", ALL CAPS or "!!!", and
+   - a *Biology topic*, from a Junior High School vocabulary list (cells, photosynthesis, genetics, ecosystems and more).
+
+   If both are present, the Enter key or Send click is blocked before the site sees it.
+3. **Overlay:** a centered window with three window dots, the title *SocraticAI - Think Deeper, Learn Forever*, gray tutor bubbles, blue student bubbles, and a composer with mic and attachment placeholders. The page behind is dimmed, blurred and made `inert`.
+4. **Socratic engine** ([`extension/lib/gemini.js`](extension/lib/gemini.js)): the Gemini API is prompted never to state the answer and to ask one focused question per turn. It also reports when the student understands the concept.
+5. **Exit quiz:** after a set number of replies, or when the tutor judges the student ready, the student can take a 1–3 question multiple-choice quiz written by Gemini about the session topic. All answers must be correct. If any are wrong, the student goes back to the dialogue and the right answers are not shown.
+6. **Unlock:** the overlay closes and the original prompt is put back in the site's chat box, still editable.
+
+The lock cannot be escaped by pressing Escape, reloading the page, or opening a new Gemini, ChatGPT or Claude tab. An open session follows the student. A researcher can end a session with the **PIN** using the lock icon in the overlay's title bar. Those sessions are logged as `unlockMethod: "admin_pin"`.
+
+## Data and privacy
+
+- **Logs stay on the device.** Everything is saved in `chrome.storage.local`. There is no server, database or account.
+- **Only the chat text goes to Gemini**, so it can generate the tutor's replies and the quiz. No logs, participant codes or identities are sent.
+- Each session records: (1) the initial prompt, (2) the full transcript, (3) every quiz attempt with questions, responses and score, (4) the mastery pass flag. It also records the participant code, the site, timestamps, and the detection score and matched rules.
+- **Export:** the extension menu (toolbar icon) has *Export Data (JSON)* plus three CSVs: one row per session, one per message, and one per quiz answer. The CSVs open directly in Excel or SPSS.
+
+## Setup (research team)
+
+1. Download or clone this repo.
+2. Open Chrome and go to `chrome://extensions`. Turn on **Developer mode**, click **Load unpacked**, and choose the `extension/` folder.
+3. The settings page opens automatically:
+   - Paste a **Gemini API key** from Google AI Studio (aistudio.google.com, then *Get API key*).
+   - Click **Test connection**. It lists the models your key can use. The default is `gemini-3.8-flash`. Pick another fast "flash" model if that one isn't listed.
+   - Set a **Researcher PIN**. Once a PIN is set, students cannot open settings, export data or turn the extension off.
+   - Enter the anonymous **Participant code** for this laptop, for example `P07`.
+   - Use **Try a prompt** to see which prompts would be intercepted, and adjust **Sensitivity** if needed.
+4. Optional: turn on **Demo mode** to try the full experience without an API key, using a scripted tutor. Don't use it for the actual study.
+
+## Development
+
+No build step: the extension is plain Manifest V3 JavaScript.
+
+```bash
+npm test             # unit tests: detector, export, quiz validation
+npm run test:e2e     # loads the extension in headless Chromium and runs the full flow on a mock chat page
+npm run screenshots  # regenerates docs/screenshots
+npm run package      # zips extension/ for distribution
+```
+
+```
+extension/
+  manifest.json
+  background.js          service worker: Socratic engine, session log, lock state
+  content/content.js     detection hooks + locked overlay (Shadow DOM)
+  content/overlay.css
+  lib/detector.js        on-device shortcut + Biology detection
+  lib/gemini.js          Gemini API client and tutor/quiz prompts
+  lib/demo.js            scripted offline tutor for demo mode
+  lib/store.js           chrome.storage.local session store
+  lib/export.js          JSON / CSV export
+  lib/settings.js
+  popup/                 extension menu: stats + Export Data
+  options/               settings page
+tests/                   unit tests, e2e test, mock chat page
+docs/ui-references.md    UI references and design decisions
+```
+
+## Known limitations
+
+- **Site selectors:** Gemini, ChatGPT and Claude change their page markup often. The selectors for the chat box and send button are in `SITES` at the top of `content/content.js`. Check them on the live sites before each testing session.
+- **Not tested against the live Gemini API yet.** The automated tests use demo mode, so the Gemini prompts still need a run with a real key.
+- A student who disables the extension from `chrome://extensions` can bypass it. Use managed Chrome profiles for the study if that matters.
+- The mic and attachment icons are visual placeholders only, as the proposal specifies.

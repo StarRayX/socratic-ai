@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SocraticAI</title>
+  <link rel="stylesheet" href="../ui/base.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="head">
+    <img src="../icons/icon48.png" alt="" width="28" height="28">
+    <div>
+      <h1>SocraticAI</h1>
+      <p class="muted">Think Deeper, Learn Forever</p>
+    </div>
+    <label class="switch" title="Turn SocraticAI on or off">
+      <input type="checkbox" id="enabled">
+      <span></span>
+    </label>
+  </header>
+
+  <div id="status" class="status"></div>
+
+  <section class="stats">
+    <div><b id="stat-sessions">0</b><span>Sessions</span></div>
+    <div><b id="stat-mastered">0</b><span>Mastered</span></div>
+    <div><b id="stat-rate">–</b><span>Pass rate</span></div>
+  </section>
+
+  <section class="card" id="admin">
+    <div class="card-head">
+      <h2>Research data</h2>
+      <span class="pill">Stored on this device</span>
+    </div>
+    <div id="pin-gate" hidden>
+      <p class="muted small">Enter the researcher PIN to export data.</p>
+      <div class="row">
+        <input type="password" id="pin" inputmode="numeric" placeholder="PIN" autocomplete="off">
+        <button class="btn" id="pin-go">Unlock</button>
+      </div>
+      <p class="error small" id="pin-err" hidden>Incorrect PIN</p>
+    </div>
+    <div id="export-actions">
+      <button class="btn primary block" id="export-json">Export Data (JSON)</button>
+      <div class="row">
+        <button class="btn block" id="export-csv">Sessions CSV</button>
+        <button class="btn block" id="export-msgs">Messages CSV</button>
+        <button class="btn block" id="export-quiz">Quiz CSV</button>
+      </div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <a href="#" id="open-options">Settings</a>
+    <span class="muted small" id="version"></span>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

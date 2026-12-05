@@ -1,0 +1,12 @@
+{
+  "name": "socratic-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SocraticAI Chrome extension prototype — Think Deeper, Learn Forever",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs tests/*.test.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "screenshots": "node tests/e2e.mjs --screenshots docs/screenshots",
+    "package": "cd extension && zip -r ../socratic-ai-extension.zip . -x '.*'"
+  }
+}

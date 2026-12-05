@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Mock AI Chat</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f5; }
+  main { max-width: 760px; margin: 40px auto; padding: 0 20px; }
+  .log p { background: #fff; padding: 12px 16px; border-radius: 12px; }
+  .bar { display: flex; gap: 8px; position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); width: min(720px, 90vw); }
+  #composer { flex: 1; min-height: 44px; padding: 12px; border-radius: 22px; background: #fff; border: 1px solid #ddd; }
+  #send { border-radius: 22px; padding: 0 20px; }
+</style></head>
+<body>
+  <main>
+    <h1>Mock AI Chat</h1>
+    <p>Stand-in for Gemini / ChatGPT / Claude used by the automated tests.</p>
+    <div class="log" id="log"></div>
+  </main>
+  <div class="bar">
+    <div id="composer" contenteditable="true" role="textbox" aria-label="Prompt"></div>
+    <button id="send">Send</button>
+  </div>
+  <script>
+    const submit = () => {
+      const c = document.getElementById('composer');
+      if (!c.innerText.trim()) return;
+      const p = document.createElement('p');
+      p.textContent = 'SENT: ' + c.innerText.trim();
+      document.getElementById('log').appendChild(p);
+      c.innerText = '';
+    };
+    document.getElementById('send').addEventListener('click', submit);
+    document.getElementById('composer').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+    });
+  </script>
+</body>
+</html>

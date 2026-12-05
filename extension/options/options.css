@@ -1,0 +1,38 @@
+body { background: var(--surface); }
+.page { max-width: 720px; margin: 0 auto; padding: 40px 20px 100px; }
+.page-head { display: flex; gap: 14px; align-items: center; margin-bottom: 28px; }
+.page-head h1 { font-size: 22px; font-weight: 700; }
+
+.section { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 22px; margin-bottom: 16px; display: grid; gap: 18px; }
+.section-head h2, .section > h2 { font-size: 15px; font-weight: 700; margin-bottom: 2px; }
+.section-head p { font-size: 13px; }
+
+.field { display: grid; gap: 6px; }
+.field > span { font-size: 13px; font-weight: 600; }
+.field small { font-size: 12px; }
+.narrow { max-width: 360px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 600px) { .grid2 { grid-template-columns: 1fr; } }
+
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+.check b { color: var(--text); }
+
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.chip:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.chip input { accent-color: var(--accent); margin: 0; }
+
+.try-result { min-height: 22px; font-size: 12.5px; color: var(--text-2); }
+.try-result .tag { display: inline-flex; padding: 2px 8px; border-radius: 6px; font-weight: 700; margin-right: 6px; }
+.try-result .tag.yes { background: var(--danger-soft); color: var(--danger); }
+.try-result .tag.no { background: var(--success-soft); color: var(--success); }
+
+.danger-zone { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px; border: 1px solid #fde2e2; border-radius: 10px; background: #fffafa; }
+.danger-zone b { font-size: 13px; }
+
+.gate { max-width: 420px; }
+
+.savebar { position: sticky; bottom: 16px; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 10px 12px; background: rgba(255,255,255,.85); backdrop-filter: blur(8px); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 24px -12px rgba(15,23,42,.25); }
+#test-result.ok { color: var(--success); }
+#test-result.bad { color: var(--danger); }
