@@ -196,6 +196,7 @@
     overlay.composerEl = findComposer();
     overlay.shownMsgs = 0;
     overlay.lastView = null;
+    overlay.exitChoice = null;
     wireShadowEvents();
 
     // Lock the page: no focus, no clicks, no scroll.
@@ -212,25 +213,28 @@
     if (document.body) overlay.guard.observe(document.body, { attributes: true, attributeFilter: ['inert'] });
   }
 
-  function unmountOverlay() {
+  // nextPrompt: text to leave in the site's chat box. Defaults to the original prompt;
+  // a different text (a "next step" chosen on the success screen) replaces the box contents.
+  function unmountOverlay(nextPrompt) {
     if (!overlay.open) return;
     overlay.guard?.disconnect();
     overlay.host?.remove();
     overlay.open = false;
-    const prompt = overlay.session?.initialPrompt || '';
+    const original = overlay.session?.initialPrompt || '';
     overlay.session = null;
     if (document.body) document.body.inert = false;
     document.documentElement.style.overflow = overlay.prevOverflow;
     const c = (overlay.composerEl?.isConnected && overlay.composerEl) || findComposer();
-    if (c) restorePrompt(c, prompt);
+    if (c) restorePrompt(c, nextPrompt || original, Boolean(nextPrompt && nextPrompt !== original));
   }
 
-  // Leave the original prompt in the site's chat box, editable, caret at the end.
-  // (After a reload the box is empty, so the prompt is typed back in.)
-  function restorePrompt(c, prompt) {
+  // Leave the prompt in the site's chat box, editable, caret at the end. The original prompt is
+  // normally still there (submission was blocked); after a reload the box is empty, so it's typed back.
+  function restorePrompt(c, prompt, replace) {
     c.focus();
+    const empty = !composerText(c).trim();
     if (c.tagName === 'TEXTAREA') {
-      if (!c.value.trim() && prompt) {
+      if ((empty || replace) && prompt) {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(c, prompt);
         c.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -240,9 +244,10 @@
     try {
       const sel = window.getSelection();
       sel.selectAllChildren(c);
-      sel.collapseToEnd();
-      // insertText goes through the editor's own input handling (Quill / ProseMirror).
-      if (!composerText(c).trim() && prompt && !document.execCommand('insertText', false, prompt)) c.innerText = prompt;
+      if (!(replace && !empty)) sel.collapseToEnd();
+      // insertText goes through the editor's own input handling (Quill / ProseMirror) and
+      // replaces the selection when one is active.
+      if ((empty || replace) && prompt && !document.execCommand('insertText', false, prompt)) c.innerText = prompt;
     } catch { /* ignore */ }
   }
 
@@ -276,7 +281,7 @@
     r.querySelector('.demo-tag').hidden = !s.demo;
     const viewChanged = overlay.lastView !== overlay.view;
     r.querySelector('.body').innerHTML = `<div class="thread">${renderBody(s)}</div>`;
-    if (viewChanged) r.querySelectorAll('.quiz, .success-screen').forEach(el => el.classList.add('anim'));
+    if (viewChanged) r.querySelectorAll('.quiz, .done').forEach(el => el.classList.add('anim'));
     overlay.lastView = overlay.view;
     r.querySelector('.footer-slot').innerHTML = renderFooter(s);
 
@@ -322,7 +327,7 @@
   }
 
   function renderFooter(s) {
-    if (overlay.view === 'success') return '';
+    if (overlay.view === 'success') return renderSuccessFooter();
     if (overlay.view === 'quiz' || overlay.view === 'result') return renderQuizFooter(s);
 
     const studentTurns = s.transcript.filter(m => m.role === 'student').length;
@@ -392,18 +397,43 @@
     return `<footer class="footer"><div class="actionbar">${inner}</div></footer>`;
   }
 
+  // Learning-oriented follow-ups offered after the quiz. The first keeps the original question.
+  function nextSteps(s) {
+    const topic = s.topic || 'this';
+    const lastStudent = [...(s.transcript || [])].reverse().find(m => m.role === 'student')?.text || '';
+    const steps = [{ id: 'original', label: 'My original question', text: s.initialPrompt }];
+    if (lastStudent) {
+      steps.push({ id: 'check', label: 'Check my explanation', text: `Check my understanding of ${topic}. Here's how I'd explain it: "${lastStudent}" Is that right, and what am I missing?` });
+    }
+    steps.push({ id: 'example', label: 'Give me an everyday example', text: `Give me an everyday example of ${topic}, then ask me one question to test my understanding.` });
+    return steps;
+  }
+
   function renderSuccess(s) {
     const res = overlay.quizResult;
-    return `<div class="success-screen">
-      <div class="badge">${ICONS.check}</div>
-      <h2>You figured it out</h2>
-      <p>Your question is back in the ${esc(site.name)} chat box. Try asking it in a way that helps you learn, like “explain why” or “check my answer”.</p>
-      <div class="meta">
-        ${s.topic ? `<span class="chip">${esc(s.topic)}</span>` : ''}
-        ${res ? `<span class="chip">Quiz ${res.correct}/${res.total}</span>` : ''}
-      </div>
-      <button class="btn primary" data-act="exit">Continue to ${esc(site.name)}</button>
+    const ideas = (res?.feedback || []).map(f => f.explanation).filter(Boolean);
+    const steps = nextSteps(s);
+    const pick = overlay.exitChoice || 'original';
+    return `<div class="done">
+      <p class="eyebrow">${ICONS.check}Quiz passed${res ? ` · ${res.correct} of ${res.total}` : ''}</p>
+      <h2>${s.topic ? `You worked out ${esc(s.topic)}` : 'You worked it out'}</h2>
+      ${ideas.length ? `<section class="done-sec"><h3>Key ideas</h3><ul class="ideas">${ideas.map(t => `<li>${esc(t)}</li>`).join('')}</ul></section>` : ''}
+      <section class="done-sec"><h3>Next, ask ${esc(site.name)}</h3>
+        <div class="steps-list" role="radiogroup" aria-label="What to ask next">
+          ${steps.map(st => `<button class="step-row ${pick === st.id ? 'selected' : ''}" role="radio" aria-checked="${pick === st.id}" data-act="next" data-id="${st.id}">
+              <span class="radio" aria-hidden="true"></span>
+              <span class="step-text"><b>${esc(st.label)}</b><span>${esc(st.text)}</span></span>
+            </button>`).join('')}
+        </div>
+      </section>
     </div>`;
+  }
+
+  function renderSuccessFooter() {
+    return `<footer class="footer"><div class="actionbar">
+      <span class="muted">It goes into the ${esc(site.name)} chat box. Edit it before sending.</span>
+      <button class="btn primary" data-act="exit">Continue to ${esc(site.name)}</button>
+    </div></footer>`;
   }
 
   function autosize(ta) {
@@ -497,8 +527,14 @@
         overlay.quizAnswers = [];
         overlay.quizResult = null;
         return render();
-      case 'exit':
-        return unmountOverlay();
+      case 'next':
+        overlay.exitChoice = t.dataset.id;
+        return render();
+      case 'exit': {
+        const step = nextSteps(s).find(x => x.id === (overlay.exitChoice || 'original'));
+        send('recordExit', { sessionId: s.id, choice: step.id }).catch(() => {});
+        return unmountOverlay(step.text);
+      }
       case 'admin':
         return overlay.root.querySelector('.admin') ? overlay.root.querySelector('.admin').remove() : openAdmin();
       case 'admin-cancel':

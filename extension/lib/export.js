@@ -24,7 +24,7 @@ export function sessionsToCsv(sessions) {
     'session_id', 'participant_code', 'site', 'started_at', 'ended_at', 'duration_sec', 'status',
     'initial_prompt', 'detected_topics', 'intent_score', 'matched_rules', 'tutor_topic',
     'student_turns', 'tutor_turns', 'quiz_attempts', 'final_quiz_score', 'final_quiz_total',
-    'mastered', 'unlock_method', 'engine', 'model', 'transcript',
+    'mastered', 'unlock_method', 'exit_choice', 'engine', 'model', 'transcript',
   ];
   const rows = sorted(sessions).map(s => {
     const transcript = s.transcript || [];
@@ -37,7 +37,7 @@ export function sessionsToCsv(sessions) {
       (s.detection?.matchedRules || []).join('; '), s.topic || '',
       transcript.filter(m => m.role === 'student').length, transcript.filter(m => m.role === 'tutor').length,
       attempts.length, last ? last.correct : '', last ? last.total : '',
-      s.mastered ? 'TRUE' : 'FALSE', s.unlockMethod || '', s.engine, s.model,
+      s.mastered ? 'TRUE' : 'FALSE', s.unlockMethod || '', s.exitChoice || '', s.engine, s.model,
       transcript.map(m => `[${m.role}] ${m.text}`).join('\n'),
     ];
   });

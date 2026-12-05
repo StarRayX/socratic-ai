@@ -108,19 +108,24 @@ try {
     await shadow('textarea').waitFor();
   });
 
-  await step('correct quiz answers unlock the page and keep the prompt', async () => {
+  await step('correct quiz answers unlock the page; chosen follow-up goes into the chat box', async () => {
     await shadow('[data-act="quiz"]').click();
     await shadow('.q').first().waitFor();
     const answers = [1, 2, 0]; // demo bank: mitochondria
     const n = await shadow('.q').count();
     for (let i = 0; i < n; i++) await shadow(`.choice[data-q="${i}"][data-c="${answers[i]}"]`).click();
     await shadow('[data-act="submit"]').click();
-    await shadow('.success-screen').waitFor();
+    await shadow('.done').waitFor();
+    assert.equal(await shadow('.ideas li').count(), 3, 'key ideas recap from quiz explanations');
+    assert.equal(await shadow('.step-row.selected').getAttribute('data-id'), 'original', 'original question is the default');
     if (shots) await page.waitForTimeout(450), shots && await page.screenshot({ path: path.join(shots, '4-success.png') });
+    await shadow('.step-row[data-id="check"]').click();
     await shadow('[data-act="exit"]').click();
     assert.equal(await page.locator('socratic-ai-overlay').count(), 0);
     assert.equal(await page.evaluate(() => document.body.inert), false);
-    assert.match(await page.locator('#composer').innerText(), /GIVE ME THE EXACT ANSWER/);
+    const box = await page.locator('#composer').innerText();
+    assert.match(box, /^Check my understanding of mitochondria/, 'chosen follow-up replaces the prompt');
+    assert.doesNotMatch(box, /GIVE ME THE EXACT ANSWER/);
   });
 
   await step('session log is complete', async () => {
@@ -133,6 +138,7 @@ try {
     assert.equal(s.quizAttempts.length, 2);
     assert.equal(s.quizAttempts[0].passed, false);
     assert.equal(s.quizAttempts[1].passed, true);
+    assert.equal(s.exitChoice, 'check');
     assert.ok(s.transcript.filter(m => m.role === 'student').length >= 2);
   });
 

@@ -158,6 +158,12 @@ const handlers = {
     return { ok: true };
   },
 
+  // Which follow-up the student chose on the success screen (research data).
+  async recordExit({ sessionId, choice }) {
+    await updateSession(sessionId, x => { x.exitChoice = String(choice || '').slice(0, 20); });
+    return { ok: true };
+  },
+
   async listModels({ apiKey }) {
     return listModels(apiKey);
   },

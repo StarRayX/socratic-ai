@@ -12,6 +12,7 @@
 //   quizAttempts: [{ startedAt, submittedAt, questions, responses, correct, total, passed }], // (3)
 //   mastered: boolean,                  // (4) passed the exit quiz
 //   unlockMethod: 'quiz' | 'admin_pin' | null,
+//   exitChoice: 'original' | 'check' | 'example'  // follow-up picked on the success screen
 //   engine: 'gemini' | 'demo', model
 // }
 

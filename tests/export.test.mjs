@@ -20,6 +20,7 @@ test('sessions CSV has header + one row, escapes quotes/newlines', () => {
   assert.ok(csv.includes('"GIVE ME THE EXACT ANSWER, ""now""\nplease"'));
   assert.ok(csv.includes(',300,completed,'));
   assert.ok(csv.includes(',TRUE,quiz,'));
+  assert.ok(header.includes(',exit_choice,'));
 });
 
 test('messages and quiz CSV', () => {

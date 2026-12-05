@@ -277,15 +277,40 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .actionbar .muted svg { width: 15px; height: 15px; color: var(--ok); }
 .actionbar .muted:first-child { flex: 1; padding-left: 6px; }
 
-/* ------------------------------------------------ success */
-.thread:has(.success-screen) { height: 100%; }
-.success-screen { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 0 56px; }
-.badge { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-tint); color: var(--accent); margin-bottom: 20px; }
-.badge svg { width: 24px; height: 24px; }
-.success-screen h2 { margin: 0 0 8px; font-size: 22px; font-weight: 600; letter-spacing: -.02em; }
-.success-screen p { margin: 0 0 18px; max-width: 400px; color: var(--text-2); }
-.meta { display: flex; gap: 8px; margin-bottom: 26px; }
-.meta:empty { display: none; }
+/* ------------------------------------------------ success: recap + next step */
+.done { padding-top: 6px; }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px;
+  height: 28px; padding: 0 10px 0 8px; border-radius: 8px;
+  background: var(--ok-tint); color: var(--ok); font-size: 13px; font-weight: 500;
+}
+.eyebrow svg { width: 14px; height: 14px; }
+.done h2 { margin: 0 0 26px; font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -.02em; }
+.done-sec { margin: 0 0 26px; }
+.done-sec h3 { margin: 0 0 10px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.ideas { margin: 0; padding: 0 0 0 20px; }
+.ideas li { margin: 0 0 8px; padding-left: 4px; }
+.ideas li::marker { color: var(--faint); }
+
+.steps-list { display: grid; gap: 2px; margin-left: -12px; }
+.step-row {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%;
+  padding: 11px 12px; border: 0; border-radius: var(--r-row);
+  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  transition: background .12s;
+}
+.step-row:hover:not(.selected) { background: var(--fill); }
+.step-row.selected { background: var(--accent-tint); }
+.radio {
+  flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 50%;
+  border: 1.5px solid var(--line-2); background: var(--bg);
+  transition: border-color .12s, box-shadow .12s;
+}
+.step-row.selected .radio { border-color: var(--accent); box-shadow: inset 0 0 0 4px var(--bg); background: var(--accent); }
+.step-text { display: grid; gap: 1px; min-width: 0; }
+.step-text b { font-weight: 500; }
+.step-text span { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step-row.selected .step-text b { color: var(--accent-ink); }
 
 /* ------------------------------------------------ researcher PIN dropdown */
 .admin {
