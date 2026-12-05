@@ -199,11 +199,20 @@ const handlers = {
     const settings = await getSettings();
     if (!settings.llmCheck || settings.demoMode || !settings.apiKey) return null;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000); // early checks run while typing; a send waits at most 3.5 s (9 s with an image)
+    const model = settings.checkModel || settings.model;
+    const timer = setTimeout(() => ctrl.abort(new Error(`no reply from ${model} within 10 s`)), 10000); // early checks run while typing; a send waits at most 3.5 s (9 s with an image)
     const started = Date.now();
+    const trace = [];
+    // e.g. "gemini-3.8-flash 503 in 310 ms (minimal), gemini-flash-lite-latest 200 in 1450 ms (minimal)"
+    const describeTrace = () => trace.map(a => `${a.model} ${a.status || 'no reply'} in ${a.ms} ms (${a.thinking}${a.thoughtTokens ? `, ${a.thoughtTokens} thought tokens` : ''})`).join(', ') || `${model}: not sent`;
     try {
-      const r = await classifyPrompt(settings, String(text || '').slice(0, 4000), (images || []).slice(0, 3), ctrl.signal);
-      return { ...r, intercept: r.seeksAnswer && (r.biology || !settings.biologyOnly), ms: Date.now() - started };
+      const r = await classifyPrompt(settings, String(text || '').slice(0, 4000), (images || []).slice(0, 3), ctrl.signal, trace);
+      console.info('[SocraticAI] AI check · ' + describeTrace());
+      return { ...r, intercept: r.seeksAnswer && (r.biology || !settings.biologyOnly), ms: Date.now() - started, trace: describeTrace() };
+    } catch (err) {
+      const msg = `${err?.message || err} · ${describeTrace()}`;
+      console.warn('[SocraticAI] AI check failed · ' + msg);
+      throw new Error(msg);
     } finally {
       clearTimeout(timer);
     }

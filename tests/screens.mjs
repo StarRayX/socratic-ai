@@ -1,5 +1,6 @@
 // Captures every screen and state of the extension (demo mode) into docs/screens/.
 // Usage: node tests/screens.mjs [outDir]
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import os from 'node:os';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extDir = path.join(root, 'extension');
 const out = path.resolve(process.argv[2] || path.join(root, 'docs/screens'));
 fs.rmSync(out, { recursive: true, force: true });

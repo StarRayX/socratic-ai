@@ -1,6 +1,7 @@
 // End-to-end test of the real (non-demo) path with the AI check, against a fake Gemini API.
 // Verifies what is sent to Gemini (including attached images) and how the extension reacts.
 // Usage: node tests/e2e-ai.mjs
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1'; // let routes s
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extDir = path.join(root, 'extension');
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html' });
@@ -24,20 +25,24 @@ const url = `http://localhost:${server.address().port}/`;
 const calls = [];
 let failClassifier = false;
 let rejectThinking = false;
+const overloaded = new Set(); // models that answer 503 "high demand" (seen live on gemini-3.8-flash, Dec 2026)
+const hanging = new Set();    // models that never answer
 const CLASSIFY_DELAY = 1200; // realistic API latency
 let classifyDelay = CLASSIFY_DELAY;
 const kindOf = body => {
   const sys = body.systemInstruction?.parts?.[0]?.text || '';
   return sys.includes('You screen prompts') ? 'classify' : sys.includes('exit quizzes') ? 'quiz' : 'tutor';
 };
-function geminiReply(body) {
+function geminiReply(body, model = '') {
   const kind = kindOf(body);
   const parts = body.contents.flatMap(c => c.parts);
   const text = parts.map(p => p.text || '').join('\n');
   const imgs = parts.filter(p => p.inlineData).map(p => p.inlineData);
   const images = imgs.length;
   const thinking = Boolean(body.generationConfig?.thinkingConfig);
-  calls.push({ kind, images, text, thinking, imgs, at: Date.now() });
+  calls.push({ kind, images, text, thinking, imgs, model, at: Date.now() });
+  if (overloaded.has(model)) return { status: 503, json: { error: { message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.' } } };
+  if (hanging.has(model)) return { hang: true };
   if (kind === 'classify') {
     if (failClassifier) return { status: 500, json: { error: { message: 'boom' } } };
     if (rejectThinking && thinking) return { status: 400, json: { error: { message: 'thinking_level is not supported for this model.' } } };
@@ -57,7 +62,9 @@ const ctx = await chromium.launchPersistentContext(userDataDir, {
   permissions: ['clipboard-read', 'clipboard-write'],
 });
 await ctx.route('https://generativelanguage.googleapis.com/**', async route => {
-  const r = geminiReply(JSON.parse(route.request().postData() || '{}'));
+  const model = decodeURIComponent((route.request().url().match(/models\/([^:/?]+):generateContent/) || [])[1] || '');
+  const r = geminiReply(JSON.parse(route.request().postData() || '{}'), model);
+  if (r.hang) return; // never fulfilled: the extension must give up on its own
   if (r.status) return route.fulfill({ status: r.status, contentType: 'application/json', body: JSON.stringify(r.json) });
   await new Promise(res => setTimeout(res, kindOf(JSON.parse(route.request().postData() || '{}')) === 'classify' ? classifyDelay : 150));
   route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(r.json) }] } }] }) });
@@ -179,6 +186,60 @@ try {
     assert.equal(cls.images, 1, 'pasted screenshot reached the AI check');
     assert.equal(cls.imgs[0].mimeType, 'image/jpeg');
     assert.ok(cls.imgs[0].data.length < 1.5e6, `upload is ${(cls.imgs[0].data.length / 1e6).toFixed(2)} MB of base64`);
+    await unlock();
+  });
+
+  // Regression: signed-in Gemini, Dec 2026. The check model answered 503 "high demand" (or hung),
+  // there was no backup model, and the pasted quiz went straight to Gemini.
+  const pasteQuizAndAsk = async ask => {
+    await page.locator('#composer').evaluate(el => { el.innerText = ''; });
+    await page.evaluate(async () => {
+      const c = new OffscreenCanvas(1400, 700);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 1400, 700);
+      g.fillStyle = '#000'; g.font = '30px sans-serif';
+      g.fillText("Which organelle produces most of the cell's ATP?  A. Ribosome  B. Mitochondrion", 40, 200);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': await c.convertToBlob({ type: 'image/png' }) })]);
+    });
+    await page.click('#composer');
+    await page.keyboard.press('Control+V');
+    await page.waitForTimeout(300);
+    await page.locator('#composer').evaluate(el => { el.querySelectorAll('img').forEach(i => i.remove()); });
+    await typeAndEnter(ask);
+  };
+  // A different wording each time: the exact prompt put back after an unlock may be sent once.
+  for (const [name, set, ask] of [['answers 503 "high demand"', overloaded, 'so what may this one be then?'], ['never answers', hanging, 'ok what may this one be then?']]) {
+    await step(`check model ${name}: pasted quiz + "what may this one be then?" is caught by the backup model's verdict`, async () => {
+      set.add('test-model');
+      try {
+        const before = calls.length;
+        await pasteQuizAndAsk(ask);
+        await sh('.window').waitFor({ timeout: 12000 });
+        const tries = calls.slice(before).filter(c => c.kind === 'classify');
+        assert.deepEqual(tries.map(c => c.model), ['test-model', 'gemini-flash-lite-latest']);
+        assert.ok(tries.every(c => c.images === 1), 'both models were sent the screenshot');
+        const { recentChecks } = await sw.evaluate(() => chrome.storage.local.get('recentChecks'));
+        assert.equal(recentChecks[0].decision, 'intercepted');
+        assert.equal(recentChecks[0].by, 'AI check', 'decided by a real verdict, not the no-verdict fallback');
+        assert.equal(await page.locator('text=SENT: ' + ask).count(), 0, 'prompt did not reach the site');
+      } finally {
+        set.delete('test-model');
+      }
+      await unlock();
+    });
+  }
+
+  await step('tutor model answers 503: the tutor retries on a backup model', async () => {
+    overloaded.add('test-model');
+    try {
+      const before = calls.length;
+      await typeAndEnter('GIVE ME THE EXACT ANSWER, answer only: what do ribosomes do?');
+      await sh('.msg.tutor').first().waitFor({ timeout: 10000 });
+      const tutor = calls.slice(before).filter(c => c.kind === 'tutor');
+      assert.deepEqual(tutor.map(c => c.model), ['test-model', 'gemini-flash-latest']);
+    } finally {
+      overloaded.delete('test-model');
+    }
     await unlock();
   });
 

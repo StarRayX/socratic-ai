@@ -1,10 +1,11 @@
 // Builds the release package: dist/socratic-ai-v<version>/ (load unpacked) and dist/socratic-ai-v<version>.zip.
 // The release manifest drops the localhost matches that exist only for the automated tests.
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(root, 'extension');
 const manifest = JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'));
 const name = `socratic-ai-v${manifest.version}`;

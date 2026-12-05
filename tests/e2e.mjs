@@ -1,6 +1,7 @@
 // End-to-end test: loads the unpacked extension in Chromium (demo mode, no API key)
 // against tests/fixtures/mock-chat.html and walks the full intercept → dialogue → quiz → unlock flow.
 // Usage: node tests/e2e.mjs [--screenshots <dir>]
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -11,7 +12,7 @@ import assert from 'node:assert/strict';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extDir = path.join(root, 'extension');
 const shotsIdx = process.argv.indexOf('--screenshots');
 const shots = shotsIdx > -1 ? process.argv[shotsIdx + 1] : null;

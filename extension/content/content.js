@@ -248,13 +248,14 @@
   // AI-check results by prompt text + attached files. Checks start while the student is still
   // typing (after a short pause), so the verdict is usually ready when they press Enter.
   const checks = new Map();
+  let lastCheckError = ''; // why the last AI check gave no verdict (shown in the log and Recent checks)
   const checkKey = text => String(text).replace(/\s+/g, ' ').trim().toLowerCase() + '|' + pendingFiles.map(f => f.name + f.size).join(',');
   function startCheck(text) {
     const key = checkKey(text);
     if (!checks.has(key)) {
       const promise = readImages()
-        .then(images => send('classify', { text, images }))
-        .catch(err => { checks.delete(key); log('AI check failed (' + err.message + '), using on-device rules'); return null; });
+        .then(images => { lastCheckError = ''; return send('classify', { text, images }); })
+        .catch(err => { checks.delete(key); lastCheckError = err.message; log('AI check failed (' + err.message + '), using on-device rules'); return null; });
       checks.set(key, promise);
       if (checks.size > 20) checks.delete(checks.keys().next().value);
     }
@@ -294,10 +295,11 @@
     // No verdict and an image attached: the word rules can't see the question in the image, so catch
     // it unless the student clearly asks to learn.
     const wantsToLearn = /\b(explain|why|how (does|do|is|are)|help me understand|teach me|learn)\b/i.test(text);
+    const noVerdict = lastCheckError || `still waiting at the ${limit / 1000} s limit`;
     const intercept = verdict ? verdict.intercept : (r.intercept || (r.hasAttachment && !wantsToLearn));
-    log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms, waited ${waited} ms after send): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}` : 'on-device rules'} · ${describe(r)}`);
+    log(`${intercept ? 'intercepted' : 'allowed'} · ${verdict ? `AI check (${verdict.ms} ms, waited ${waited} ms after send): biology ${verdict.biology ? 'yes' : 'no'}, wants answer ${verdict.seeksAnswer ? 'yes' : 'no'} · ${verdict.reason}${verdict.trace ? ' · ' + verdict.trace : ''}` : `on-device rules (no AI verdict after ${waited} ms: ${noVerdict})`} · ${describe(r)}`);
     record(intercept ? 'intercepted' : 'allowed', verdict ? 'AI check' : 'rules (AI check unavailable)', r,
-      verdict ? { reason: verdict.reason, aiMs: verdict.ms, waitedMs: waited, images: images.length } : { waitedMs: waited });
+      verdict ? { reason: verdict.reason, aiMs: verdict.ms, waitedMs: waited, images: images.length } : { reason: noVerdict, waitedMs: waited, images: images.length });
     if (intercept) {
       const detection = { ...r, topics: verdict?.topic ? [verdict.topic] : r.topics, llm: verdict };
       launch(text, detection, images);

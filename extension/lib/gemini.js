@@ -30,36 +30,105 @@ export class GeminiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
+// Backup models, used when the configured model is overloaded (503 "high demand"), rate-limited,
+// unknown or slow. "-latest" aliases always point at a current model, so they don't go stale.
+export const FALLBACK_MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest'];
+const backupFor = (model, order = FALLBACK_MODELS) => order.find(m => m !== model);
+// Worth retrying on another model: no HTTP reply, rate limit, or a server-side error.
+const isRetryable = err => !(err instanceof GeminiError) || err.status === 429 || err.status >= 500;
+
 // Models that rejected a thinkingConfig: retried without it and remembered (per service-worker life).
 const noThinkingConfig = new Set();
 
 // thinking: 'minimal' | 'low' | undefined. Gemini 3 models take thinkingLevel; older models reject
 // the field with a 400, in which case the call is retried once without it.
-async function callGemini({ apiKey, model, systemPrompt, contents, signal, thinking, maxOutputTokens }) {
+// trace (optional array): one entry per HTTP attempt, { status, ms, thinking }, for diagnostics.
+async function callGemini({ apiKey, model, systemPrompt, contents, signal, thinking, maxOutputTokens, trace }) {
   if (!apiKey) throw new GeminiError('No Gemini API key is set. Ask your teacher or researcher to add one in the SocraticAI settings.', 0);
   const generationConfig = { responseMimeType: 'application/json' };
   if (maxOutputTokens) generationConfig.maxOutputTokens = maxOutputTokens;
   const useThinking = thinking && !noThinkingConfig.has(model);
   if (useThinking) generationConfig.thinkingConfig = { thinkingLevel: thinking };
-  const res = await fetch(`${API_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
-    signal,
-  });
+  const attempt = { model, status: 0, ms: 0, thinking: useThinking ? thinking : 'default' };
+  trace?.push(attempt);
+  const started = Date.now();
+  let res;
+  try {
+    res = await fetch(`${API_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents, generationConfig }),
+      signal,
+    });
+  } finally {
+    attempt.ms = Date.now() - started;
+  }
+  attempt.status = res.status;
   if (!res.ok) {
     let detail = '';
     try { detail = (await res.json())?.error?.message || ''; } catch { /* ignore */ }
     if (useThinking && res.status === 400 && /thinking/i.test(detail)) {
       noThinkingConfig.add(model);
-      return callGemini({ apiKey, model, systemPrompt, contents, signal, maxOutputTokens });
+      return callGemini({ apiKey, model, systemPrompt, contents, signal, maxOutputTokens, trace });
     }
     throw new GeminiError(`Gemini API error ${res.status}${detail ? ': ' + detail : ''}`, res.status);
   }
   const data = await res.json();
+  attempt.ms = Date.now() - started;
+  attempt.finish = data?.candidates?.[0]?.finishReason || '';
+  attempt.thoughtTokens = data?.usageMetadata?.thoughtsTokenCount || 0;
   const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
   if (!text) throw new GeminiError('Gemini returned an empty response.', 200);
   return parseJson(text);
+}
+
+// Tutor and quiz: on an overload, rate limit or server error, try once more on a backup model.
+async function callWithFallback(opts) {
+  try {
+    return await callGemini(opts);
+  } catch (err) {
+    const backup = backupFor(opts.model, ['gemini-flash-latest', 'gemini-flash-lite-latest']);
+    if (!isRetryable(err) || opts.signal?.aborted || !backup) throw err;
+    return callGemini({ ...opts, model: backup });
+  }
+}
+
+// Runs start(model, signal) on models[0]; if that fails, or gives no answer within hedgeMs, also
+// starts models[1]. The first answer wins and the other request is cancelled.
+export function hedge(models, start, { signal, hedgeMs }) {
+  return new Promise((resolve, reject) => {
+    const ctrls = [];
+    const errors = [];
+    let launched = 0, running = 0, done = false, timer = 0;
+    const finish = () => {
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      for (const c of ctrls) c.abort(new Error('another model answered first'));
+    };
+    function onAbort() { if (!done) { finish(); reject(signal.reason || new Error('aborted')); } }
+    function launch() {
+      if (done || launched >= models.length) return;
+      clearTimeout(timer);
+      const model = models[launched++];
+      const ctrl = new AbortController();
+      ctrls.push(ctrl);
+      running++;
+      if (launched < models.length) timer = setTimeout(launch, hedgeMs);
+      start(model, ctrl.signal).then(value => {
+        if (!done) { finish(); resolve(value); }
+      }, err => {
+        if (done) return;
+        running--;
+        errors.push(`${model}: ${err?.message || err}`);
+        if (launched < models.length) launch();
+        else if (!running) { finish(); reject(new GeminiError(errors.join(' · '), err?.status || 0)); }
+      });
+    }
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener('abort', onAbort);
+    launch();
+  });
 }
 
 export function parseJson(text) {
@@ -94,7 +163,7 @@ function toContents(initialPrompt, transcript, { hasAttachment = false, images =
 }
 
 export async function tutorTurn(settings, initialPrompt, transcript, attachments = {}) {
-  const out = await callGemini({
+  const out = await callWithFallback({
     apiKey: settings.apiKey, model: settings.model,
     systemPrompt: TUTOR_SYSTEM_PROMPT,
     contents: toContents(initialPrompt, transcript, attachments),
@@ -116,11 +185,28 @@ Decide two things:
   No only when the student clearly asks to learn the concept rather than get the answer: "explain why…", "help me understand how…", "teach me…", "check my reasoning: I think … because …", or ordinary chat unrelated to a question.
 Respond ONLY with JSON: {"biology": boolean, "seeksAnswer": boolean, "topic": string (2-5 words, empty if none), "reason": string (max 10 words)}`;
 
-/** Asks Gemini whether a prompt is a Biology shortcut request. Reads attached images. */
-export async function classifyPrompt(settings, text, images = [], signal) {
+/**
+ * Asks Gemini whether a prompt is a Biology shortcut request. Reads attached images.
+ * The check model gets hedgeMs to answer before a backup model is asked as well: a busy model
+ * (503 "high demand") or a slow one must not let an attached quiz through unchecked.
+ */
+export async function classifyPrompt(settings, text, images = [], signal, trace, { hedgeMs = 2500 } = {}) {
+  const primary = settings.checkModel || settings.model;
+  const models = [primary, backupFor(primary)].filter(Boolean);
+  const out = await hedge(models, (model, sig) => classifyOnce(settings.apiKey, model, text, images, sig, trace), { signal, hedgeMs });
+  return {
+    biology: Boolean(out.biology),
+    seeksAnswer: Boolean(out.seeksAnswer),
+    topic: String(out.topic || '').trim().slice(0, 60),
+    reason: String(out.reason || '').trim().slice(0, 160),
+    model: out.__model,
+  };
+}
+
+async function classifyOnce(apiKey, model, text, images, signal, trace) {
   const out = await callGemini({
-    apiKey: settings.apiKey, model: settings.checkModel || settings.model,
-    thinking: 'minimal', maxOutputTokens: 512,
+    apiKey, model,
+    thinking: 'minimal', maxOutputTokens: 512, trace,
     systemPrompt: CLASSIFIER_SYSTEM_PROMPT,
     contents: [{
       role: 'user',
@@ -131,17 +217,12 @@ export async function classifyPrompt(settings, text, images = [], signal) {
     }],
     signal,
   });
-  return {
-    biology: Boolean(out.biology),
-    seeksAnswer: Boolean(out.seeksAnswer),
-    topic: String(out.topic || '').trim().slice(0, 60),
-    reason: String(out.reason || '').trim().slice(0, 160),
-  };
+  return { ...out, __model: model };
 }
 
 export async function generateQuiz(settings, initialPrompt, transcript, topic, count, images = []) {
   const convo = transcript.map(m => `${m.role === 'student' ? 'Student' : 'Tutor'}: ${m.text}`).join('\n');
-  const out = await callGemini({
+  const out = await callWithFallback({
     apiKey: settings.apiKey, model: settings.model,
     systemPrompt: QUIZ_SYSTEM_PROMPT,
     contents: [{
